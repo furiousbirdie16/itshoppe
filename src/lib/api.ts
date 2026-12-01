@@ -2819,6 +2819,49 @@ export const updateCashTransaction = async (id: string, t: Partial<CashTransacti
   return data as CashTransaction;
 };
 
+/**
+ * Many lines at once, from an uploaded sheet. One insert, one activity entry,
+ * and no per-line announcement: a statement of 200 lines is one event, not 200.
+ */
+export const bulkCreateCashTransactions = async (rows: Partial<CashTransaction>[]) => {
+  if (!rows.length) return [] as CashTransaction[];
+  const actor = await currentActor();
+  const created: CashTransaction[] = [];
+  for (let i = 0; i < rows.length; i += 200) {
+    const { data, error } = await from("cash_transactions")
+      .insert(rows.slice(i, i + 200).map((r) => ({ ...r, created_by: actor.id, created_by_email: actor.email })))
+      .select();
+    if (error) throw error;
+    created.push(...((data as CashTransaction[]) || []));
+  }
+  await logActivity("bulk_created_cash_transactions", "cash_transaction", created[0]?.id ?? "", { count: created.length });
+  return created;
+};
+
+/**
+ * The same change on many lines: only the fields given are touched. Each
+ * line's edit is still kept by the database (cash_transaction_edits), so the
+ * ledger shows what each was before.
+ */
+export const bulkUpdateCashTransactions = async (
+  ids: string[],
+  patch: Partial<Pick<CashTransaction, "account_id" | "txn_date" | "category" | "payee" | "reference" | "notes">>,
+) => {
+  if (!ids.length || !Object.keys(patch).length) return 0;
+  const actor = await currentActor();
+  let changed = 0;
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data, error } = await from("cash_transactions")
+      .update({ ...patch, updated_at: new Date().toISOString(), updated_by: actor.id, updated_by_email: actor.email })
+      .in("id", ids.slice(i, i + 150))
+      .select("id");
+    if (error) throw error;
+    changed += ((data as unknown[]) || []).length;
+  }
+  await logActivity("bulk_updated_cash_transactions", "cash_transaction", ids[0], { count: changed, fields: Object.keys(patch) });
+  return changed;
+};
+
 export const deleteCashTransaction = async (id: string) => {
   const { error } = await from("cash_transactions").delete().eq("id", id);
   if (error) throw error;

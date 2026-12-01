@@ -17,7 +17,8 @@ import { matchesTransactionSearch } from "@/lib/txn-search";
 import { FxRateHistoryDialog } from "@/components/FxRateHistoryDialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StatCard } from "@/components/StatCard";
-import { Plus, Pencil, Trash2, Search, ArrowLeftRight, TrendingUp, TrendingDown, Wallet, Landmark, ExternalLink, ListChecks, X } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, ArrowLeftRight, TrendingUp, TrendingDown, Wallet, Landmark, ExternalLink, ListChecks, X, Upload } from "lucide-react";
+import { BulkEditTransactionsDialog, CashBulkUploadDialog } from "@/components/CashLedgerBulk";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { setTransactionCategory } from "@/lib/expenses-api";
@@ -341,6 +342,8 @@ export function CashLedger({ accountType, alsoShow, title, description, showAcco
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkCategory, setBulkCategory] = useState("");
   const [bulkSaving, setBulkSaving] = useState(false);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const stopSelecting = () => { setSelecting(false); setSelected(new Set()); setBulkCategory(""); };
   // A transfer moves money between accounts; it has no category to file.
   const canSelect = (t: CashTransaction) => !t.transfer_group_id;
@@ -742,6 +745,9 @@ export function CashLedger({ accountType, alsoShow, title, description, showAcco
               <ArrowLeftRight className="h-4 w-4 mr-1.5" /> Transfer
             </Button>
           )}
+          <Button variant="outline" onClick={() => setUploadOpen(true)} className="rounded-lg h-9 px-4 text-sm font-medium">
+            <Upload className="h-4 w-4 mr-1.5" /> Upload
+          </Button>
           <Button onClick={openCreate} className="rounded-lg h-9 px-4 text-sm font-medium">
             <Plus className="h-4 w-4 mr-1.5" /> Add Transaction
           </Button>
@@ -1100,6 +1106,10 @@ export function CashLedger({ accountType, alsoShow, title, description, showAcco
         <div className="fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 flex justify-center px-4 pointer-events-none">
           <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border bg-background/95 px-3 py-2 shadow-lg backdrop-blur">
             <span className="text-sm font-medium tabular-nums">{selectedShown.length} selected</span>
+            <Button size="sm" className="h-8" disabled={bulkSaving} onClick={() => setBulkEditOpen(true)}>
+              <Pencil className="h-3.5 w-3.5 mr-1.5" /> Edit selected
+            </Button>
+            <span className="hidden h-5 w-px bg-border sm:block" />
             <div className="w-[190px]">
               <CategorySelect expensesOnly placeholder="Set category…" value={bulkCategory} onChange={setBulkCategory} className="h-8 text-sm" />
             </div>
@@ -1114,6 +1124,22 @@ export function CashLedger({ accountType, alsoShow, title, description, showAcco
           </div>
         </div>
       )}
+
+      <BulkEditTransactionsDialog
+        open={bulkEditOpen}
+        onOpenChange={setBulkEditOpen}
+        selected={selectedShown}
+        accounts={accounts}
+        onDone={() => { invalidate(); queryClient.invalidateQueries({ queryKey: ["expenses"] }); queryClient.invalidateQueries({ queryKey: ["cash-edits"] }); stopSelecting(); }}
+      />
+      <CashBulkUploadDialog
+        open={uploadOpen}
+        onOpenChange={setUploadOpen}
+        accounts={accounts}
+        txns={txns}
+        defaultAccountId={accountFilter !== "all" ? accountFilter : accounts.length === 1 ? accounts[0].id : null}
+        onDone={() => { invalidate(); queryClient.invalidateQueries({ queryKey: ["expenses"] }); }}
+      />
 
       {toolbarHidden && !selecting && (
         <Button
