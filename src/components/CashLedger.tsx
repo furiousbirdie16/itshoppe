@@ -38,6 +38,7 @@ import {
   emptyTxnForm, txnFormFrom, emptyAccountForm, accountFormFrom, BALANCE_ADJUSTMENT, type TxnForm, type AccountForm,
 } from "@/lib/cash-ledger-forms";
 import { CategorySelect } from "@/components/CategorySelect";
+import { useAuth } from "@/contexts/AuthContext";
 import { DateRangeFilter } from "@/components/DateRangeFilter";
 import { useIsMobile } from "@/hooks/use-mobile";
 
@@ -103,6 +104,9 @@ function transferRoute(t: CashTransaction): string | null {
 
 export function CashLedger({ accountType, alsoShow, title, description, showAccountFilter = false }: CashLedgerProps) {
   const queryClient = useQueryClient();
+  const { role } = useAuth();
+  // Only admins delete ledger lines; staff can still edit.
+  const canDelete = role === "admin";
   const [open, setOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [editing, setEditing] = useState<CashTransaction | null>(null);
@@ -979,9 +983,11 @@ export function CashLedger({ accountType, alsoShow, title, description, showAcco
                   <Button variant="ghost" size="icon" onClick={() => openEdit(t)} className="h-8 w-8 rounded-md" aria-label="Edit">
                     <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
                   </Button>
-                  <Button variant="ghost" size="icon" onClick={() => deleteMut.mutate(t.id)} className="h-8 w-8 rounded-md" aria-label="Delete">
-                    <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
-                  </Button>
+                  {canDelete && (
+                    <Button variant="ghost" size="icon" onClick={() => deleteMut.mutate(t.id)} className="h-8 w-8 rounded-md" aria-label="Delete">
+                      <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
+                    </Button>
+                  )}
                 </>
               )}
             />
@@ -1067,7 +1073,7 @@ export function CashLedger({ accountType, alsoShow, title, description, showAcco
                 <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                   <div className={cn("flex justify-end gap-0.5", selecting && "invisible")}>
                     <Button variant="ghost" size="icon" onClick={() => openEdit(t)} className="h-7 w-7 rounded-md"><Pencil className="h-3.5 w-3.5 text-muted-foreground" /></Button>
-                    <Button variant="ghost" size="icon" onClick={() => deleteMut.mutate(t.id)} className="h-7 w-7 rounded-md"><Trash2 className="h-3.5 w-3.5 text-muted-foreground" /></Button>
+                    {canDelete && <Button variant="ghost" size="icon" onClick={() => deleteMut.mutate(t.id)} className="h-7 w-7 rounded-md"><Trash2 className="h-3.5 w-3.5 text-muted-foreground" /></Button>}
                   </div>
                 </TableCell>
               </TableRow>

@@ -28,8 +28,15 @@ export const EVERON_PAYMENT = "Everon payment";
 /** Money sent to Everon. Any outflow with this category counts, wherever it was recorded. */
 export const EVERON_REMITTANCE = "Remittance to Everon";
 
-/** remitted_by, on an Everon payment: the remittance that sent it to Everon. */
-type Row = CashTransaction & { cash_accounts?: { name: string }; remitted_by?: string | null };
+/**
+ * remitted_by, on an Everon payment: the remittance that sent it to Everon.
+ * remitted_on: marked remitted with no account picked; the money-out is added
+ * by hand on the Bank page instead.
+ */
+type Row = CashTransaction & { cash_accounts?: { name: string }; remitted_by?: string | null; remitted_on?: string | null };
+
+/** The "Paid from" choice that records no money-out here. */
+const NO_ACCOUNT = "none";
 
 const getEveronLedger = () =>
   fetchAllRows<Row>(() =>
@@ -49,6 +56,7 @@ const getOpeningOwed = async (): Promise<number> => {
 const isPayment = (t: Row) => t.direction === "in" && t.category === EVERON_PAYMENT;
 const isRemittance = (t: Row) => t.direction === "out" && t.category === EVERON_REMITTANCE;
 const formatDate = (d: string) => format(new Date(`${d}T00:00:00`), "MMM d, yyyy");
+const isRemitted = (t: Row) => !!(t.remitted_by || t.remitted_on);
 
 /**
  * Everon's customers pay into IT Shoppe's accounts, so IT Shoppe owes Everon
@@ -83,7 +91,7 @@ export default function EveronPage() {
   }, [rows, opening]);
 
   // Payments not yet sent to Everon, oldest first, and what each remittance covered.
-  const unremitted = useMemo(() => rows.filter((t) => isPayment(t) && !t.remitted_by), [rows]);
+  const unremitted = useMemo(() => rows.filter((t) => isPayment(t) && !isRemitted(t)), [rows]);
   const byId = useMemo(() => new Map(rows.map((t) => [t.id, t])), [rows]);
   const covered = useMemo(() => {
     const m = new Map<string, Row[]>();
@@ -109,6 +117,7 @@ export default function EveronPage() {
     if (next.has(id)) next.delete(id); else next.add(id);
     setIds(next);
   };
+  const noAccount = form.account_id === NO_ACCOUNT;
   const openRemit = (only?: string) => {
     const ids = new Set(only ? [only] : unremitted.map((t) => t.id));
     setForm({
@@ -124,9 +133,21 @@ export default function EveronPage() {
   const remitMut = useMutation({
     mutationFn: async () => {
       const amount = Math.round(Number(form.amount) * 100) / 100;
-      if (!form.account_id) throw new Error("Pick the account it was paid from");
-      if (!(amount > 0)) throw new Error("Enter an amount more than 0");
       const ids = [...form.ids];
+      if (!form.account_id) throw new Error("Pick the account it was paid from");
+      if (form.account_id === NO_ACCOUNT) {
+        // Only tick the invoices off. What is owed goes down when the money-out
+        // is added on the Bank page with the category "Remittance to Everon".
+        if (!ids.length) throw new Error("Tick the invoices this covers");
+        const { error } = await db.from("cash_transactions")
+          .update({ remitted_on: form.txn_date || format(new Date(), "yyyy-MM-dd") })
+          .in("id", ids)
+          .is("remitted_by", null)
+          .is("remitted_on", null);
+        if (error) throw error;
+        return;
+      }
+      if (!(amount > 0)) throw new Error("Enter an amount more than 0");
       const created = await createCashTransaction({
         account_id: form.account_id,
         txn_date: form.txn_date || format(new Date(), "yyyy-MM-dd"),
@@ -142,11 +163,25 @@ export default function EveronPage() {
         const { error } = await db.from("cash_transactions")
           .update({ remitted_by: created.id })
           .in("id", ids)
-          .is("remitted_by", null);
+          .is("remitted_by", null)
+          .is("remitted_on", null);
         if (error) throw new Error(`Remittance saved, but the invoices could not be ticked off: ${error.message}`);
       }
     },
-    onSuccess: () => { invalidate(); setRemitOpen(false); toast.success("Remittance recorded"); },
+    onSuccess: () => {
+      invalidate();
+      setRemitOpen(false);
+      toast.success(form.account_id === NO_ACCOUNT ? "Marked remitted. Add the money-out on the Bank page." : "Remittance recorded");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const unmarkMut = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await db.from("cash_transactions").update({ remitted_on: null }).eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => { invalidate(); toast.success("Back to not remitted"); },
     onError: (e: Error) => toast.error(e.message),
   });
 
@@ -248,6 +283,15 @@ export default function EveronPage() {
                     {pay ? (
                       t.remitted_by ? (
                         <span className="text-success">Yes · {byId.get(t.remitted_by) ? formatDate(byId.get(t.remitted_by)!.txn_date) : ""}</span>
+                      ) : t.remitted_on ? (
+                        <span>
+                          <span className="text-success">Yes · {formatDate(t.remitted_on)}</span>
+                          <span className="text-muted-foreground"> · no account · </span>
+                          <button
+                            type="button" className="text-muted-foreground underline underline-offset-2"
+                            onClick={() => { if (confirm("Put this payment back to not remitted?")) unmarkMut.mutate(t.id); }}
+                          >undo</button>
+                        </span>
                       ) : (
                         <button type="button" className="text-warning underline underline-offset-2" onClick={() => openRemit(t.id)}>Not yet · remit</button>
                       )
@@ -326,9 +370,17 @@ export default function EveronPage() {
                 <SelectTrigger><SelectValue placeholder="Pick an account" /></SelectTrigger>
                 <SelectContent>
                   {payFrom.map((a) => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}
+                  <SelectItem value={NO_ACCOUNT}>No account · I'll add it on the Bank page</SelectItem>
                 </SelectContent>
               </Select>
             </div>
+            {noAccount ? (
+              <div className="space-y-1.5">
+                <Label>Date remitted</Label>
+                <DateField value={form.txn_date} onChange={(v) => setForm((f) => ({ ...f, txn_date: v }))} />
+              </div>
+            ) : (
+            <>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>Amount</Label>
@@ -347,16 +399,25 @@ export default function EveronPage() {
               <Label>Notes <span className="text-muted-foreground font-normal">(optional)</span></Label>
               <Input value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
             </div>
+            </>
+            )}
+            {noAccount ? (
+              <p className="text-xs text-muted-foreground">
+                This only marks the ticked invoices as remitted. No money-out is recorded here, so what is owed ({peso(owed)}) goes down
+                when you add the transaction on the Bank page with the category "{EVERON_REMITTANCE}".
+              </p>
+            ) : (
             <p className="text-xs text-muted-foreground">
               Owed now {peso(owed)}. This records money out of the account and lowers what is owed by the same.
               {form.ids.size > 0 && Math.abs(Number(form.amount || 0) - sumOf(form.ids)) > 0.004 && (
                 <span className="block text-warning mt-1">The amount differs from the ticked invoices ({peso(sumOf(form.ids))}).</span>
               )}
             </p>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setRemitOpen(false)}>Cancel</Button>
-            <Button onClick={() => remitMut.mutate()} disabled={remitMut.isPending}>Record remittance</Button>
+            <Button onClick={() => remitMut.mutate()} disabled={remitMut.isPending}>{noAccount ? "Mark remitted" : "Record remittance"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
