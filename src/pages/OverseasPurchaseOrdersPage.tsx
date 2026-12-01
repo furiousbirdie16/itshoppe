@@ -914,6 +914,7 @@ export default function OverseasPurchaseOrdersPage() {
     setOpen(true);
   };
 
+  const receiptLocked = !!editing && ["received", "partially_received"].includes(editing.status);
   const openEdit = async (po: OverseasPurchaseOrder) => {
     setEditing(po);
     setSupplierId(po.supplier_id || "");
@@ -1407,7 +1408,12 @@ export default function OverseasPurchaseOrdersPage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-medium">Status</Label>
-                <Select value={status} onValueChange={setStatus}>
+                {/*
+                  A PO that has been received keeps its status here: changing it
+                  would leave the received quantities and the stock in place.
+                  Undo Receipt (box icon) is the way back, and it sets the status.
+                */}
+                <Select value={status} onValueChange={setStatus} disabled={receiptLocked}>
                   <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="unpaid">Unpaid</SelectItem>
@@ -1427,6 +1433,9 @@ export default function OverseasPurchaseOrdersPage() {
                     {status === "received" && <SelectItem value="received">Received</SelectItem>}
                   </SelectContent>
                 </Select>
+                {receiptLocked && (
+                  <p className="text-[11px] text-muted-foreground">Received items are set by Receive. To go back, use Undo Receipt on the box icon.</p>
+                )}
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">

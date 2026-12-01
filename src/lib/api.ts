@@ -2312,6 +2312,26 @@ export const receiveOverseasPO = async (
   await logActivity("received_overseas_purchase_order", "overseas_purchase_order", poId, { status: newStatus, received_date: rcvDate });
 };
 
+/**
+ * Stock an overseas PO has put in and not yet taken back, per item, at its
+ * branch, from its inventory movements. Null when the PO has no movements at
+ * all: it was received before movements were logged, so nothing can be said.
+ */
+export const overseasPoStockLeft = (
+  movements: { item_id: string | null; branch_id: string | null; quantity: number; reference_type: string | null }[],
+  branchId: string | null,
+): Map<string, number> | null => {
+  if (!movements.length) return null;
+  const left = new Map<string, number>();
+  for (const m of movements) {
+    if (!m.item_id || (branchId && m.branch_id !== branchId)) continue;
+    const q = Math.abs(Number(m.quantity) || 0);
+    const sign = m.reference_type === "overseas_purchase_order_undo" ? -1 : 1;
+    left.set(m.item_id, (left.get(m.item_id) ?? 0) + sign * q);
+  }
+  return left;
+};
+
 // Undo Receive for Overseas PO — reverses received quantities per line item and deducts inventory.
 // Throws if the reversal would exceed current on-hand inventory.
 export const unreceiveOverseasPO = async (
@@ -2320,6 +2340,15 @@ export const unreceiveOverseasPO = async (
 ) => {
   const { data: poRow } = await from("overseas_purchase_orders").select("branch_id").eq("id", poId).single();
   const poBranchId: string | null = (poRow as any)?.branch_id ?? null;
+
+  // Take back only the stock this PO actually put in. A line received as a
+  // typed-in name added no stock; linking it to an inventory item afterwards
+  // must not make the undo deduct stock that item never got.
+  const { data: history } = await from("inventory_movements")
+    .select("item_id, branch_id, quantity, reference_type")
+    .eq("reference_id", poId)
+    .in("reference_type", ["overseas_purchase_order", "overseas_purchase_order_undo"]);
+  const stockLeft = overseasPoStockLeft((history as any[]) || [], poBranchId);
 
   for (const item of itemsToUnreceive) {
     if (item.quantity <= 0) continue;
@@ -2330,8 +2359,12 @@ export const unreceiveOverseasPO = async (
     const currentReceived = Number((poItem as any)?.received_quantity || 0);
     const undoQty = Math.min(item.quantity, currentReceived);
     if (undoQty <= 0) continue;
+    // With no stock history at all for this PO (received before movements
+    // were logged), fall back to deducting the full quantity, as before.
+    const stockQty = !item.itemId ? 0 : stockLeft ? Math.min(undoQty, Math.max(0, stockLeft.get(item.itemId) ?? 0)) : undoQty;
+    if (item.itemId && stockLeft) stockLeft.set(item.itemId, (stockLeft.get(item.itemId) ?? 0) - stockQty);
 
-    if (item.itemId && poBranchId) {
+    if (item.itemId && poBranchId && stockQty > 0) {
       // Read current branch stock
       const { data: ibs } = await from("item_branch_stock")
         .select("warehouse_quantity, store_quantity")
@@ -2341,14 +2374,14 @@ export const unreceiveOverseasPO = async (
       const curWh = Number((ibs as any)?.warehouse_quantity || 0);
       const curSt = Number((ibs as any)?.store_quantity || 0);
       const onHand = curWh + curSt;
-      if (onHand < undoQty) {
+      if (onHand < stockQty) {
         const { data: nm } = await from("items").select("name").eq("id", item.itemId).single();
         throw new Error(
-          `Cannot undo this receipt for "${(nm as any)?.name || "item"}" at this branch (on hand: ${onHand}, needed: ${undoQty}). Please perform a manual inventory adjustment instead.`,
+          `Cannot undo this receipt for "${(nm as any)?.name || "item"}" at this branch (on hand: ${onHand}, needed: ${stockQty}). Please perform a manual inventory adjustment instead.`,
         );
       }
-      const fromWh = Math.min(curWh, undoQty);
-      const fromSt = undoQty - fromWh;
+      const fromWh = Math.min(curWh, stockQty);
+      const fromSt = stockQty - fromWh;
 
       if (fromWh > 0) {
         const r = await applyBranchStockRpc({
