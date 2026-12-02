@@ -215,7 +215,7 @@ export function AppSidebar() {
           <SidebarMenuAction
             showOnHover={!starred}
             onClick={() => toggleFavourite(item.url!)}
-            className="top-1/2 -translate-y-1/2 right-1.5"
+            className="!top-1/2 -translate-y-1/2 right-1.5"
             title={starred ? "Remove from favourites" : "Add to favourites"}
             aria-label={starred ? `Remove ${item.title} from favourites` : `Add ${item.title} to favourites`}
             aria-pressed={starred}
