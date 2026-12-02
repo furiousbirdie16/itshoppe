@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useState, useEffect } from "react";
 import { BranchSwitcher } from "@/components/BranchSwitcher";
 import { usePrivacy } from "@/contexts/PrivacyContext";
+import { NavSearch } from "@/components/NavSearch";
 
 function HeaderBar() {
   const [darkMode, setDarkMode] = useState(false);
@@ -18,9 +19,12 @@ function HeaderBar() {
 
   return (
     <header className="h-14 flex items-center justify-between border-b-2 border-b-primary px-4 md:px-6 bg-card sticky top-0 z-10">
-      <Button variant="ghost" size="icon" onClick={toggleSidebar} className="h-8 w-8 rounded-lg">
-        <Menu className="h-5 w-5" />
-      </Button>
+      <div className="flex items-center gap-2">
+        <Button variant="ghost" size="icon" onClick={toggleSidebar} className="h-8 w-8 rounded-lg">
+          <Menu className="h-5 w-5" />
+        </Button>
+        <NavSearch />
+      </div>
       <div className="flex items-center gap-2">
         <BranchSwitcher />
         {/* Next to the branch switcher, where the eye is already looking. */}

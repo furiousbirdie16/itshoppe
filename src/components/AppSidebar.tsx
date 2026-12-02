@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useStoreShortages } from "@/hooks/use-store-shortages";
-import { Package, Users, Truck, FileText, Receipt, LayoutDashboard, ShoppingCart, Settings, LogOut, UserCog, Ship, Store, ClipboardList, CircleDollarSign, BarChart3, AlertTriangle, Tag, ArrowLeftRight, ChevronRight, Wallet, Landmark, PiggyBank, HandCoins, UserCircle, ShieldCheck, BadgePercent, Coins, BookOpen } from "lucide-react";
+import { Package, Users, Truck, FileText, Receipt, LayoutDashboard, ShoppingCart, Settings, LogOut, UserCog, Ship, Store, ClipboardList, CircleDollarSign, BarChart3, AlertTriangle, Tag, ArrowLeftRight, ChevronRight, Wallet, Landmark, PiggyBank, HandCoins, UserCircle, ShieldCheck, BadgePercent, Coins, BookOpen, Star } from "lucide-react";
+import { useNavFavourites } from "@/hooks/use-nav-favourites";
 import { NavLink } from "@/components/NavLink";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
@@ -12,12 +13,13 @@ import {
   SidebarGroup,
   SidebarGroupContent,
   SidebarMenu,
+  SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
 
-type NavItem = {
+export type NavItem = {
   title: string;
   url?: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -27,7 +29,7 @@ type NavItem = {
   soon?: boolean;
 };
 
-type NavGroup = {
+export type NavGroup = {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   adminOnly?: boolean;
@@ -108,6 +110,22 @@ const navGroups: NavGroup[] = [
   },
 ];
 
+/** The menu as this person sees it: admin-only tabs hidden from staff, staff names applied. */
+export function visibleNav(isAdmin: boolean): { topLevel: NavItem[]; groups: NavGroup[] } {
+  return {
+    topLevel: topLevelItems.filter((i) => !i.adminOnly || isAdmin),
+    groups: navGroups
+      .filter((g) => !g.adminOnly || isAdmin)
+      .map((g) => ({
+        ...g,
+        items: g.items
+          .filter((i) => !i.adminOnly || isAdmin)
+          .map((i) => (!isAdmin && i.staffTitle ? { ...i, title: i.staffTitle } : i)),
+      }))
+      .filter((g) => g.items.length > 0),
+  };
+}
+
 const STORAGE_KEY = "sidebar-groups-open";
 
 export function AppSidebar() {
@@ -117,19 +135,13 @@ export function AppSidebar() {
   const { user, role, signOut } = useAuth();
   const isAdmin = role === "admin";
 
-  const groups = useMemo(
-    () =>
-      navGroups
-        .filter((g) => !g.adminOnly || isAdmin)
-        .map((g) => ({
-          ...g,
-          items: g.items
-            .filter((i) => !i.adminOnly || isAdmin)
-            .map((i) => (!isAdmin && i.staffTitle ? { ...i, title: i.staffTitle } : i)),
-        }))
-        .filter((g) => g.items.length > 0),
-    [isAdmin]
-  );
+  const groups = useMemo(() => visibleNav(isAdmin).groups, [isAdmin]);
+  const { favourites, isFavourite, toggle: toggleFavourite } = useNavFavourites();
+  // Starred tabs in the order they were starred, only ones this person can open.
+  const favouriteItems = useMemo(() => {
+    const all = [...visibleNav(isAdmin).topLevel, ...groups.flatMap((g) => g.items)];
+    return favourites.map((u) => all.find((i) => i.url === u)).filter((i): i is NavItem => !!i);
+  }, [favourites, groups, isAdmin]);
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
     try {
@@ -160,7 +172,7 @@ export function AppSidebar() {
   const itemLinkClass =
     "flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-muted-foreground transition-colors hover:text-foreground hover:bg-accent";
 
-  const renderLink = (item: NavItem) => {
+  const renderLink = (item: NavItem, keyPrefix = "") => {
     if (item.soon || !item.url) {
       return (
         <SidebarMenuItem key={item.title}>
@@ -176,14 +188,15 @@ export function AppSidebar() {
         </SidebarMenuItem>
       );
     }
+    const starred = isFavourite(item.url);
     return (
-      <SidebarMenuItem key={item.title}>
+      <SidebarMenuItem key={keyPrefix + item.title}>
         <SidebarMenuButton asChild>
           <NavLink
             to={item.url}
             end={item.url === "/"}
             onClick={() => setOpenMobile(false)}
-            className={itemLinkClass}
+            className={`${itemLinkClass} ${collapsed ? "" : "pr-8"}`}
             activeClassName="bg-accent text-foreground hover:bg-accent hover:text-foreground"
           >
             <item.icon className="h-4 w-4 shrink-0" />
@@ -198,6 +211,18 @@ export function AppSidebar() {
             )}
           </NavLink>
         </SidebarMenuButton>
+        {!collapsed && (
+          <SidebarMenuAction
+            showOnHover={!starred}
+            onClick={() => toggleFavourite(item.url!)}
+            className="top-1/2 -translate-y-1/2 right-1.5"
+            title={starred ? "Remove from favourites" : "Add to favourites"}
+            aria-label={starred ? `Remove ${item.title} from favourites` : `Add ${item.title} to favourites`}
+            aria-pressed={starred}
+          >
+            <Star className={starred ? "fill-amber-400 text-amber-500" : "text-muted-foreground/50"} />
+          </SidebarMenuAction>
+        )}
       </SidebarMenuItem>
     );
   };
@@ -222,10 +247,18 @@ export function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu className="gap-0.5 px-2">
-              {visibleTopLevel.map(renderLink)}
+              {!collapsed && favouriteItems.length > 0 && (
+                <div className="mb-2 border-b pb-2">
+                  <p className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Favourites</p>
+                  <SidebarMenu className="gap-0.5">
+                    {favouriteItems.map((i) => renderLink(i, "fav-"))}
+                  </SidebarMenu>
+                </div>
+              )}
+              {visibleTopLevel.map((i) => renderLink(i))}
 
               {collapsed
-                ? groups.flatMap((g) => g.items.map(renderLink))
+                ? groups.flatMap((g) => g.items.map((i) => renderLink(i)))
                 : groups.map((group) => (
                     <Collapsible
                       key={group.label}
@@ -250,7 +283,7 @@ export function AppSidebar() {
                       </CollapsibleTrigger>
                       <CollapsibleContent>
                         <SidebarMenu className="gap-0.5 pl-4 mt-0.5">
-                          {group.items.map(renderLink)}
+                          {group.items.map((i) => renderLink(i))}
                         </SidebarMenu>
                       </CollapsibleContent>
                     </Collapsible>
