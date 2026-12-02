@@ -15,10 +15,10 @@ import InvoiceDetailsDialog from "@/components/InvoiceDetailsDialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { peso } from "@/lib/currency";
 import { docNo } from "@/lib/doc-number";
-import { CODE_LABELS, PROBLEM_LABELS, agentMonthStats, monthKey, productBreakdown, round2, summarizeByCode, type CommissionCode } from "@/lib/commission";
+import { CODE_LABELS, PROBLEM_LABELS, agentMonthStats, monthKey, productBreakdown, productKeyOf, round2, summarizeByCode, summarizeProfit, type CommissionCode } from "@/lib/commission";
 import { MonthField } from "@/components/MonthField";
 import {
-  addCommissionAdjustment, closeCommissionMonth, deleteCommissionAdjustment, getCommissionAdjustments,
+  addCommissionAdjustment, closeCommissionMonth, getCommissionLineCosts, deleteCommissionAdjustment, getCommissionAdjustments,
   getCommissionAgents, getCommissionClosing, getMyCommissionAgent, getCommissionLines, getUnassignedInvoices, reopenCommissionMonth,
   type CommissionLine,
 } from "@/lib/commission-api";
@@ -107,6 +107,22 @@ export default function CommissionPage() {
   const invoiceCount = stats.orders;
   const products = useMemo(() => productBreakdown(lines), [lines]);
 
+  // Profit, admins only: each line's cost as its invoice recorded it.
+  const { data: costs, isPending: costsPending } = useQuery({
+    queryKey: ["commission-line-costs", agentId, month, !!closing, lines.length],
+    queryFn: () => getCommissionLineCosts(lines),
+    enabled: isAdmin && lines.length > 0,
+  });
+  const profit = useMemo(() => summarizeProfit(lines, costs ?? {}), [lines, costs]);
+  const profitByProduct = useMemo(() => {
+    const groups = new Map<string, CommissionLine[]>();
+    for (const l of lines) groups.set(productKeyOf(l), [...(groups.get(productKeyOf(l)) || []), l]);
+    return new Map([...groups].map(([k, ls]) => [k, summarizeProfit(ls, costs ?? {})]));
+  }, [lines, costs]);
+  const uncostedList = useMemo(() => (costs ? lines.filter((l) => costs[l.line_id] === undefined) : []), [lines, costs]);
+  const costsReady = !!costs || lines.length === 0;
+  const fmtMargin = (m: number | null) => (m == null ? "" : `${m.toFixed(1)}% margin`);
+
   // Closed, but the invoices no longer say the same: worth knowing before paying.
   const liveSummary = useMemo(() => summarizeByCode(liveLines), [liveLines]);
   const drifted = !!closing && !linesPending && Math.abs(liveSummary.commission - closing.commission) >= 0.005;
@@ -166,7 +182,7 @@ export default function CommissionPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">{isAdmin ? "Commission" : "My Sales"}</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">{isAdmin ? "Sales Agent" : "My Sales"}</h1>
           <p className="text-sm text-muted-foreground mt-1">
             {isAdmin ? "Worked out from the invoices each agent was paid for in the month." : "Your sales, from the invoices paid in the month."}
           </p>
@@ -240,17 +256,30 @@ export default function CommissionPage() {
           )}
 
           {/* The month at a glance */}
-          <div className={`grid grid-cols-2 gap-3 ${isAdmin ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+          <div className={`grid grid-cols-2 gap-3 ${isAdmin ? "sm:grid-cols-5" : "sm:grid-cols-3"}`}>
             {[
               { label: "Customers", value: String(stats.customers), note: stats.walkInOrders ? `+ ${stats.walkInOrders} walk-in order${stats.walkInOrders === 1 ? "" : "s"}` : undefined },
               { label: "Orders", value: String(stats.orders), note: "Paid invoices" },
               { label: "Sales", value: peso(stats.sales), note: stats.orders ? `${peso(avgOrder)} per order` : undefined },
               ...(isAdmin ? [{ label: "Commission", value: peso(total), note: adjTotal ? `${peso(summary.commission)} before deductions` : undefined }] : []),
-            ].map((c) => (
+              ...(isAdmin ? [{
+                label: "Profit",
+                value: costsReady ? peso(profit.profit) : "…",
+                note: costsReady ? fmtMargin(profit.margin) || undefined : undefined,
+                warn: costsReady && profit.uncostedLines > 0
+                  ? `${profit.uncostedLines} line${profit.uncostedLines === 1 ? "" : "s"} with no cost left out`
+                  : undefined,
+              }] : []),
+            ].map((c: { label: string; value: string; note?: string; warn?: string }) => (
               <div key={c.label} className="rounded-lg border bg-card px-4 py-3">
                 <div className="text-xs text-muted-foreground">{c.label}</div>
                 <div className="mt-1 text-lg font-semibold tabular-nums">{c.value}</div>
                 {c.note && <div className="mt-0.5 text-[11px] text-muted-foreground">{c.note}</div>}
+                {c.warn && (
+                  <div className="mt-0.5 flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400">
+                    <AlertTriangle className="h-3 w-3 shrink-0" /> {c.warn}
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -520,6 +549,28 @@ export default function CommissionPage() {
           )}
 
           {/* Every product sold this month, without opening each code */}
+          {isAdmin && costsReady && uncostedList.length > 0 && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-4 py-3 text-sm text-amber-800 dark:text-amber-300 space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  No cost recorded on {uncostedList.length} line{uncostedList.length === 1 ? "" : "s"} ({peso(profit.uncostedSales)} of sales), so
+                  {uncostedList.length === 1 ? " it is" : " they are"} left out of the profit. Typed-in items, and items with no cost when the invoice was made, have none.
+                </span>
+              </div>
+              <ul className="space-y-0.5 pl-6">
+                {uncostedList.slice(0, 12).map((l) => (
+                  <li key={l.line_id} className="flex gap-2 text-xs">
+                    <button type="button" className="tabular-nums text-primary hover:underline" onClick={() => setInvoiceId(l.invoice_id)}>{docNo(l.invoice_number)}</button>
+                    <span className="min-w-0 flex-1 truncate">{l.item_name || "—"}</span>
+                    <span className="tabular-nums">{peso(l.sales)}</span>
+                  </li>
+                ))}
+                {uncostedList.length > 12 && <li className="text-xs">and {uncostedList.length - 12} more</li>}
+              </ul>
+            </div>
+          )}
+
           {products.length > 0 && (
             <div className="rounded-lg border bg-card">
               <div className="flex items-baseline justify-between gap-2 border-b px-4 py-3">
@@ -536,6 +587,7 @@ export default function CommissionPage() {
                       <TableHead className="text-xs text-right">Orders</TableHead>
                       <TableHead className="text-xs text-right">Sales</TableHead>
                       {isAdmin && <TableHead className="text-xs text-right">Commission</TableHead>}
+                      {isAdmin && <TableHead className="text-xs text-right">Profit</TableHead>}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -552,6 +604,24 @@ export default function CommissionPage() {
                         <TableCell className="text-right text-sm tabular-nums">{r.orders}</TableCell>
                         <TableCell className="text-right text-sm tabular-nums">{peso(r.sales)}</TableCell>
                         {isAdmin && <TableCell className="text-right text-sm tabular-nums">{peso(r.commission)}</TableCell>}
+                        {isAdmin && (() => {
+                          const p = profitByProduct.get(r.key);
+                          if (!costsReady || !p) return <TableCell className="text-right text-sm text-muted-foreground">…</TableCell>;
+                          const none = p.costedSales === 0 && p.uncostedLines > 0;
+                          return (
+                            <TableCell className="text-right text-sm tabular-nums whitespace-nowrap">
+                              {p.uncostedLines > 0 && (
+                                <AlertTriangle
+                                  className="mr-1 inline h-3.5 w-3.5 align-[-2px] text-amber-600"
+                                  aria-label="No cost recorded"
+                                >
+                                  <title>{none ? "No cost recorded" : `No cost recorded on ${p.uncostedLines} line${p.uncostedLines === 1 ? "" : "s"}; left out`}</title>
+                                </AlertTriangle>
+                              )}
+                              {none ? <span className="text-amber-700 dark:text-amber-400">No cost</span> : <span className={p.profit < 0 ? "text-destructive" : ""}>{peso(p.profit)}</span>}
+                            </TableCell>
+                          );
+                        })()}
                       </TableRow>
                     ))}
                   </TableBody>
@@ -560,6 +630,11 @@ export default function CommissionPage() {
                       <TableCell colSpan={isAdmin ? 4 : 3} className="text-sm font-medium">Total</TableCell>
                       <TableCell className="text-right text-sm tabular-nums font-medium">{peso(stats.sales)}</TableCell>
                       {isAdmin && <TableCell className="text-right text-sm tabular-nums font-medium">{peso(summary.commission)}</TableCell>}
+                      {isAdmin && (
+                        <TableCell className={`text-right text-sm tabular-nums font-medium ${profit.profit < 0 ? "text-destructive" : ""}`}>
+                          {costsReady ? peso(profit.profit) : "…"}
+                        </TableCell>
+                      )}
                     </TableRow>
                   </TableFooter>
                 </Table>

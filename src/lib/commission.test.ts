@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categoryKey, dealerPriceOf, dp2Of, monthKey, priceBand } from "./commission";
+import { categoryKey, dealerPriceOf, dp2Of, matchLineCosts, monthKey, priceBand, summarizeProfit } from "./commission";
 
 describe("priceBand", () => {
   it("is N at DP or above", () => {
@@ -109,5 +109,34 @@ describe("agentMonthStats / productBreakdown", () => {
     const shelf = rows[2];
     expect(shelf).toMatchObject({ quantity: 3, sales: 299, commission: 12.97, orders: 2, codes: ["BD1", "N"], uncounted: false });
     expect(rows[1].uncounted).toBe(true);
+  });
+});
+
+
+describe("line profit", () => {
+  const lines = [
+    { line_id: "l1", invoice_id: "i1", item_id: "a", quantity: 2, sales: 300 },
+    { line_id: "l2", invoice_id: "i1", item_id: "b", quantity: 1, sales: 500 },
+    { line_id: "l3", invoice_id: "i2", item_id: null, quantity: 1, sales: 1000 },
+    { line_id: "l4", invoice_id: "i2", item_id: "c", quantity: 5, sales: 250 },
+  ];
+  const costs = matchLineCosts(lines, [
+    { invoice_item_id: "l1", invoice_id: "i1", item_id: "a", cost_snapshot: "100" },
+    { invoice_item_id: null, invoice_id: "i1", item_id: "b", cost_snapshot: 350 },
+    { invoice_item_id: "l4", invoice_id: "i2", item_id: "c", cost_snapshot: 0 },
+  ]);
+
+  it("matches by line, falls back to invoice and item, and treats 0 as no cost", () => {
+    expect(costs).toEqual({ l1: 100, l2: 350 });
+  });
+
+  it("counts profit only on lines with a cost", () => {
+    const s = summarizeProfit(lines, costs);
+    expect(s.cost).toBe(550);
+    expect(s.costedSales).toBe(800);
+    expect(s.profit).toBe(250);
+    expect(s.margin).toBeCloseTo(31.25);
+    expect(s.uncostedLines).toBe(2);
+    expect(s.uncostedSales).toBe(1250);
   });
 });

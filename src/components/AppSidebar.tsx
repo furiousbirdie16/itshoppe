@@ -72,7 +72,7 @@ const navGroups: NavGroup[] = [
       { title: "Warranty Lookup", url: "/warranty", icon: ShieldCheck },
       // Staff see only their own sales (never the commission), once their
       // login is tied to an agent.
-      { title: "Commission", staffTitle: "My Sales", url: "/commission", icon: BadgePercent },
+      { title: "Sales Agent", staffTitle: "My Sales", url: "/commission", icon: BadgePercent },
     ],
   },
   {

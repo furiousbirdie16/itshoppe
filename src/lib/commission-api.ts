@@ -1,3 +1,4 @@
+import { matchLineCosts } from "@/lib/commission";
 import { supabase } from "@/integrations/supabase/client";
 import type { CommissionCode } from "@/lib/commission";
 
@@ -235,4 +236,22 @@ export async function closeCommissionMonth(agentId: string, month: string) {
 export async function reopenCommissionMonth(agentId: string, month: string) {
   const { error } = await db.from("commission_closings").delete().eq("agent_id", agentId).eq("month", month);
   if (error) throw error;
+}
+
+/**
+ * Each paid line's unit cost, as the invoice recorded it (admins only: the
+ * database refuses anyone else). Keyed by the line's id. A line with no cost
+ * row, or a cost of 0, is left out: it has no cost recorded.
+ */
+export async function getCommissionLineCosts(lines: { line_id: string; invoice_id: string; item_id: string | null }[]): Promise<Record<string, number>> {
+  const invoiceIds = [...new Set(lines.map((l) => l.invoice_id))];
+  const rows: { invoice_item_id: string | null; invoice_id: string; item_id: string | null; cost_snapshot: number | string | null }[] = [];
+  for (let i = 0; i < invoiceIds.length; i += 150) {
+    const { data, error } = await db.from("invoice_item_financials")
+      .select("invoice_item_id, invoice_id, item_id, cost_snapshot")
+      .in("invoice_id", invoiceIds.slice(i, i + 150));
+    if (error) throw error;
+    rows.push(...(data || []));
+  }
+  return matchLineCosts(lines, rows);
 }

@@ -164,7 +164,7 @@ export function productBreakdown(lines: SoldLine[]): ProductRow[] {
   const by = new Map<string, ProductRow & { invoices: Set<string> }>();
   for (const l of lines) {
     const name = (l.item_name || "—").trim();
-    const key = `${l.item_id ?? ""}|${name.toLowerCase()}`;
+    const key = productKeyOf(l);
     const r = by.get(key) ?? { key, name, codes: [], quantity: 0, sales: 0, commission: 0, orders: 0, uncounted: false, invoices: new Set<string>() };
     r.quantity += l.quantity;
     r.sales += l.sales;
@@ -183,3 +183,73 @@ export function productBreakdown(lines: SoldLine[]): ProductRow[] {
     }))
     .sort((a, b) => b.sales - a.sales || a.name.localeCompare(b.name));
 }
+
+/**
+ * Match invoice cost rows to paid lines: by the line's id, else (rows written
+ * before lines were linked) by invoice and item when only one row fits.
+ * A cost of 0 or less counts as no cost recorded.
+ */
+export function matchLineCosts(
+  lines: { line_id: string; invoice_id: string; item_id: string | null }[],
+  rows: { invoice_item_id: string | null; invoice_id: string; item_id: string | null; cost_snapshot: number | string | null }[],
+): Record<string, number> {
+  const byLine = new Map<string, number>();
+  const byItem = new Map<string, number[]>();
+  for (const r of rows) {
+    const c = Number(r.cost_snapshot);
+    if (r.invoice_item_id) byLine.set(r.invoice_item_id, c);
+    else {
+      const k = `${r.invoice_id}|${r.item_id ?? ""}`;
+      byItem.set(k, [...(byItem.get(k) || []), c]);
+    }
+  }
+  const out: Record<string, number> = {};
+  for (const l of lines) {
+    let c = byLine.get(l.line_id);
+    if (c === undefined) {
+      const list = byItem.get(`${l.invoice_id}|${l.item_id ?? ""}`);
+      if (list?.length === 1) c = list[0];
+    }
+    if (c !== undefined && Number.isFinite(c) && c > 0) out[l.line_id] = c;
+  }
+  return out;
+}
+
+export interface ProfitSummary {
+  /** Sales of the lines that have a cost; profit is over these. */
+  costedSales: number;
+  cost: number;
+  profit: number;
+  /** Profit as a share of costedSales, in percent; null when there is none. */
+  margin: number | null;
+  /** Lines with no cost recorded, and their sales: left out of profit. */
+  uncostedLines: number;
+  uncostedSales: number;
+}
+
+/** Profit over a set of lines, counting only the lines with a cost. */
+export function summarizeProfit(
+  lines: { line_id: string; quantity: number; sales: number }[],
+  costs: Record<string, number>,
+): ProfitSummary {
+  let costedSales = 0, cost = 0, uncostedLines = 0, uncostedSales = 0;
+  for (const l of lines) {
+    const c = costs[l.line_id];
+    if (c === undefined) { uncostedLines++; uncostedSales += l.sales; continue; }
+    costedSales += l.sales;
+    cost += c * l.quantity;
+  }
+  const profit = round2(costedSales - cost);
+  return {
+    costedSales: round2(costedSales),
+    cost: round2(cost),
+    profit,
+    margin: costedSales > 0 ? (profit / costedSales) * 100 : null,
+    uncostedLines,
+    uncostedSales: round2(uncostedSales),
+  };
+}
+
+/** The product rows' grouping key, so a product's lines can be found again. */
+export const productKeyOf = (l: { item_id: string | null; item_name: string | null }) =>
+  `${l.item_id ?? ""}|${(l.item_name || "—").trim().toLowerCase()}`;
