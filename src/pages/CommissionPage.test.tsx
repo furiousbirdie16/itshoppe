@@ -98,20 +98,21 @@ describe("CommissionPage", () => {
     expect(screen.getByText("not counted")).toBeTruthy();
   });
 
-  it("shows an agent their own sales only: no commission, no picker", async () => {
+  it("shows an agent their own commission, read only: no picker, no profit", async () => {
     role = "user";
-    const { container } = renderPage();
+    renderPage();
     expect(await screen.findByText(/^Geraldine · /)).toBeTruthy();
     expect(screen.getByText("My Sales")).toBeTruthy();
-    expect(await screen.findByText("Total sales")).toBeTruthy();
+    expect(await screen.findByText("This month's commission")).toBeTruthy();
+    expect(screen.getAllByText("Commission").length).toBeGreaterThan(0);
+    // Their deductions show in the summary, but they cannot add or close.
+    expect(await screen.findByText("Jason ticket 2x")).toBeTruthy();
     expect(screen.queryByText("Close month")).toBeNull();
+    expect(screen.queryByText("Reopen month")).toBeNull();
     expect(screen.queryByText("Deductions and additions")).toBeNull();
     expect(screen.queryByText("Needs a look")).toBeNull();
     expect(screen.queryByText("Agent")).toBeNull();
-    // Nothing about commission: not the word, the deductions or the rate.
-    expect(screen.queryByText("Jason ticket 2x")).toBeNull();
-    expect(container.textContent || "").not.toMatch(/commission/i);
-    expect(container.textContent || "").not.toMatch(/\d%/);
+    expect(screen.queryByText("Profit")).toBeNull();
   });
 
   it("tells an agent whose login is not tied to anyone", async () => {
