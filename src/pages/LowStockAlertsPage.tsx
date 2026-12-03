@@ -306,7 +306,7 @@ export default function LowStockAlertsPage() {
     qty: (r) => r.plan.suggested,
   }, { key: "when", dir: "asc" });
 
-  const colCount = 7;
+  const colCount = group === "ordered" ? 7 : 8;
   const groupCost = inGroup.reduce((s, r) => s + r.reorderCost, 0);
   const leadSources = useMemo(() => {
     const c = { set: 0, history: 0, default: 0 };
@@ -456,7 +456,7 @@ export default function LowStockAlertsPage() {
                 <div className="text-right">
                   {group === "ordered" ? (
                     <>
-                      <div className="text-xs text-muted-foreground">On order</div>
+                      <div className="text-xs text-muted-foreground">Incoming</div>
                       <div className="font-semibold tabular-nums">{fmtUnits(r.onOrder)}</div>
                     </>
                   ) : (
@@ -500,7 +500,7 @@ export default function LowStockAlertsPage() {
                 <SortableHeader sortKey="product" label="Item" sort={sort} onToggle={toggleSort} />
                 <SortableHeader sortKey="stock" label="Stock / Min" sort={sort} onToggle={toggleSort} align="right" />
                 <SortableHeader sortKey="daysLeft" label="Days left" sort={sort} onToggle={toggleSort} align="right" />
-                {group === "ordered" && <SortableHeader sortKey="onOrder" label="On order" sort={sort} onToggle={toggleSort} align="right" />}
+                <SortableHeader sortKey="onOrder" label="Incoming" sort={sort} onToggle={toggleSort} align="right" />
                 <SortableHeader sortKey="when" label={group === "ordered" ? "Arrives" : "Order by"} sort={sort} onToggle={toggleSort} />
                 {group !== "ordered" && <SortableHeader sortKey="qty" label="Order qty" sort={sort} onToggle={toggleSort} align="right" />}
                 <TableHead className="w-10" />
@@ -552,11 +552,9 @@ export default function LowStockAlertsPage() {
                       <TableCell className="text-right text-sm tabular-nums">
                         {r.item.quantity <= 0 ? <span className="text-destructive">Out</span> : Number.isFinite(daysLeft) ? `${Math.floor(daysLeft)}d` : <span className="text-muted-foreground">No sales</span>}
                       </TableCell>
-                      {group === "ordered" && (
                       <TableCell className="text-right text-sm tabular-nums">
-                        {fmtUnits(r.onOrder)}
+                        {r.onOrder > 0 ? fmtUnits(r.onOrder) : <span className="text-muted-foreground">—</span>}
                       </TableCell>
-                      )}
                       <TableCell className="text-sm whitespace-nowrap">
                         <WhenCell row={r} group={group} today={today} />
                       </TableCell>

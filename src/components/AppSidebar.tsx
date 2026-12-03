@@ -47,7 +47,6 @@ const navGroups: NavGroup[] = [
     items: [
       { title: "Inventory", url: "/inventory", icon: Package },
       { title: "Reorder List", url: "/low-stock-alerts", icon: AlertTriangle },
-      { title: "Stock Transfers", url: "/stock-transfers", icon: ArrowLeftRight },
     ],
   },
   {
