@@ -1197,6 +1197,19 @@ export default function OverseasPurchaseOrdersPage() {
                           button repeated. */}
                       <MapPin className={`h-3.5 w-3.5 ${shipmentByPo.get(po.id) ? "text-primary" : "text-muted-foreground"}`} />
                     </Button>
+                    {/* Once received, cargo is the job left to do: a button of its own. */}
+                    {isAdmin && po.status === "received" && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => setCargoPO(po)}
+                        className="h-7 w-7 rounded-md"
+                        title="Cargo & landed costs"
+                        aria-label="Cargo & landed costs"
+                      >
+                        <Container className={`h-3.5 w-3.5 ${cargoAppliedAt.get(po.id) ? "text-success" : "text-muted-foreground"}`} />
+                      </Button>
+                    )}
                     {/* Used now and then, so they wait behind one button rather
                         than crowding the row. */}
                     {isAdmin && (
@@ -1208,7 +1221,7 @@ export default function OverseasPurchaseOrdersPage() {
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem onSelect={() => openPreview(po)}><FileDown className="mr-2 h-3.5 w-3.5" /> Preview & download PDF</DropdownMenuItem>
-                          {isShippedStatus(po.status) && (
+                          {isShippedStatus(po.status) && po.status !== "received" && (
                             <DropdownMenuItem onSelect={() => setCargoPO(po)}><Container className="mr-2 h-3.5 w-3.5" /> Cargo & landed costs</DropdownMenuItem>
                           )}
                           <DropdownMenuItem onSelect={() => openEdit(po)}><Pencil className="mr-2 h-3.5 w-3.5" /> Edit</DropdownMenuItem>

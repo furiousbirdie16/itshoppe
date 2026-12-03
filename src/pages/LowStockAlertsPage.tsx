@@ -441,7 +441,7 @@ export default function LowStockAlertsPage() {
                   {group !== "ordered" && <IncomingTag row={r} today={today} />}
                 </button>
               </div>
-              <div className="grid grid-cols-3 gap-2 border-t px-3 py-2.5 text-sm">
+              <div className={cn("grid gap-2 border-t px-3 py-2.5 text-sm", group === "ordered" ? "grid-cols-3" : "grid-cols-4")}>
                 <div>
                   <div className="text-xs text-muted-foreground">Stock / Min</div>
                   <span className={cn("font-semibold tabular-nums", r.plan.belowMin && "text-destructive")}>{fmtUnits(r.item.quantity)}</span>
@@ -453,6 +453,12 @@ export default function LowStockAlertsPage() {
                   <div className="text-xs text-muted-foreground">{group === "ordered" ? "Arrives" : "Order by"}</div>
                   <WhenCell row={r} group={group} today={today} />
                 </div>
+                {group !== "ordered" && (
+                  <div className="text-right">
+                    <div className="text-xs text-muted-foreground">Incoming</div>
+                    <div className="font-semibold tabular-nums">{r.onOrder > 0 ? fmtUnits(r.onOrder) : <span className="font-normal text-muted-foreground">—</span>}</div>
+                  </div>
+                )}
                 <div className="text-right">
                   {group === "ordered" ? (
                     <>
