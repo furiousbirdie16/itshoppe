@@ -30,10 +30,16 @@ export const EVERON_REMITTANCE = "Remittance to Everon";
 
 /**
  * remitted_by, on an Everon payment: the remittance that sent it to Everon.
- * remitted_on: marked remitted with no account picked; the money-out is added
- * by hand on the Bank page instead.
+ * remitted_on: marked remitted with no account picked. It counts as remitted
+ * on that day, with no bank line.
  */
-type Row = CashTransaction & { cash_accounts?: { name: string }; remitted_by?: string | null; remitted_on?: string | null };
+type Row = CashTransaction & {
+  cash_accounts?: { name: string };
+  remitted_by?: string | null;
+  remitted_on?: string | null;
+  /** Not a ledger line: the payments marked remitted with no account on one day. */
+  marked?: boolean;
+};
 
 /** The "Paid from" choice that records no money-out here. */
 const NO_ACCOUNT = "none";
@@ -77,7 +83,35 @@ export default function EveronPage() {
     [accounts],
   );
 
-  const rows = useMemo(() => ledger.filter((t) => isPayment(t) || isRemittance(t)), [ledger]);
+  const ledgerRows = useMemo(() => ledger.filter((t) => isPayment(t) || isRemittance(t)), [ledger]);
+  /**
+   * Payments marked remitted with no account count as sent on the day they
+   * were marked: one remittance row per day, so the balance goes down then.
+   */
+  const rows = useMemo(() => {
+    const byDay = new Map<string, number>();
+    for (const t of ledgerRows) {
+      if (isPayment(t) && t.remitted_on && !t.remitted_by) {
+        byDay.set(t.remitted_on, (byDay.get(t.remitted_on) || 0) + Number(t.amount || 0));
+      }
+    }
+    const marked: Row[] = [...byDay].map(([day, amount]) => ({
+      id: `marked-${day}`,
+      account_id: "",
+      txn_date: day,
+      direction: "out",
+      amount: Math.round(amount * 100) / 100,
+      category: EVERON_REMITTANCE,
+      payee: "Everon",
+      reference: "",
+      notes: "Marked remitted · no bank line",
+      marked: true,
+    } as unknown as Row));
+    // Ledger order kept; a day's marked row comes after that day's lines.
+    const all = [...ledgerRows.map((t, i) => ({ t, k: i })), ...marked.map((t) => ({ t, k: Infinity }))];
+    all.sort((a, b) => (a.t.txn_date < b.t.txn_date ? -1 : a.t.txn_date > b.t.txn_date ? 1 : a.k - b.k));
+    return all.map((x) => x.t);
+  }, [ledgerRows]);
   const { owed, paidIn, remitted, withBalance } = useMemo(() => {
     let bal = opening;
     let inSum = 0;
@@ -95,7 +129,10 @@ export default function EveronPage() {
   const byId = useMemo(() => new Map(rows.map((t) => [t.id, t])), [rows]);
   const covered = useMemo(() => {
     const m = new Map<string, Row[]>();
-    for (const t of rows) if (isPayment(t) && t.remitted_by) m.set(t.remitted_by, [...(m.get(t.remitted_by) || []), t]);
+    for (const t of rows) {
+      const key = isPayment(t) ? (t.remitted_by || (t.remitted_on ? `marked-${t.remitted_on}` : null)) : null;
+      if (key) m.set(key, [...(m.get(key) || []), t]);
+    }
     return m;
   }, [rows]);
   const sumOf = (ids: Set<string>) =>
@@ -107,6 +144,25 @@ export default function EveronPage() {
     qc.invalidateQueries({ queryKey: ["cash-accounts"] });
     qc.invalidateQueries({ queryKey: ["payables"] });
   };
+
+  // To remit: payments not sent yet. Remitted: payments sent, and the
+  // remittances themselves. All: everything, with the running balance.
+  const [tab, setTab] = useState<"open" | "remitted" | "all">("open");
+  const shown = useMemo(
+    () => withBalance.filter(({ t }) =>
+      tab === "all" ? true
+      : tab === "open" ? isPayment(t) && !isRemitted(t)
+      : !isPayment(t) || isRemitted(t)),
+    [withBalance, tab],
+  );
+  const tabCount = {
+    open: withBalance.filter(({ t }) => isPayment(t) && !isRemitted(t)).length,
+    remitted: withBalance.filter(({ t }) => !isPayment(t) || isRemitted(t)).length,
+    all: withBalance.length,
+  };
+  const openTotal = Math.round(unremitted.reduce((s, t) => s + Number(t.amount || 0), 0) * 100) / 100;
+  const showBalance = tab === "all";
+  const cols = showBalance ? 8 : 7;
 
   // Remit
   const [remitOpen, setRemitOpen] = useState(false);
@@ -136,8 +192,8 @@ export default function EveronPage() {
       const ids = [...form.ids];
       if (!form.account_id) throw new Error("Pick the account it was paid from");
       if (form.account_id === NO_ACCOUNT) {
-        // Only tick the invoices off. What is owed goes down when the money-out
-        // is added on the Bank page with the category "Remittance to Everon".
+        // Tick the invoices off. They count as remitted on that day, with no
+        // bank line (the database lowers what is owed by them too).
         if (!ids.length) throw new Error("Tick the invoices this covers");
         const { error } = await db.from("cash_transactions")
           .update({ remitted_on: form.txn_date || format(new Date(), "yyyy-MM-dd") })
@@ -171,7 +227,7 @@ export default function EveronPage() {
     onSuccess: () => {
       invalidate();
       setRemitOpen(false);
-      toast.success(form.account_id === NO_ACCOUNT ? "Marked remitted. Add the money-out on the Bank page." : "Remittance recorded");
+      toast.success(form.account_id === NO_ACCOUNT ? "Marked remitted" : "Remittance recorded");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -238,6 +294,34 @@ export default function EveronPage() {
         />
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="tablist" aria-label="Everon payments" className="inline-flex rounded-lg bg-muted p-1">
+          {([
+            ["open", "To remit"],
+            ["remitted", "Remitted"],
+            ["all", "All"],
+          ] as const).map(([v, label]) => (
+            <button
+              key={v}
+              type="button"
+              role="tab"
+              aria-selected={tab === v}
+              onClick={() => setTab(v)}
+              className={cn(
+                "rounded-md px-3 py-1.5 text-sm font-medium transition-colors whitespace-nowrap",
+                tab === v ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {label}
+              <span className="ml-1.5 tabular-nums text-muted-foreground">{tabCount[v]}</span>
+            </button>
+          ))}
+        </div>
+        {tab === "open" && unremitted.length > 0 && (
+          <p className="text-sm text-muted-foreground">Not yet remitted: <span className="font-medium text-foreground tabular-nums">{peso(openTotal)}</span></p>
+        )}
+      </div>
+
       <div className="data-table-wrapper">
         <Table>
           <TableHeader>
@@ -247,20 +331,22 @@ export default function EveronPage() {
               <TableHead className="text-xs">Account</TableHead>
               <TableHead className="text-xs text-right">In</TableHead>
               <TableHead className="text-xs text-right">Remitted</TableHead>
-              <TableHead className="text-xs text-right">Owed after</TableHead>
+              {showBalance && <TableHead className="text-xs text-right">Owed after</TableHead>}
               <TableHead className="text-xs">Remitted?</TableHead>
               <TableHead className="text-xs w-10" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? (
-              <TableRow><TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">Loading…</TableCell></TableRow>
-            ) : withBalance.length === 0 ? (
-              <TableRow><TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">No Everon payments or remittances yet</TableCell></TableRow>
-            ) : withBalance.map(({ t, balance }) => {
+              <TableRow><TableCell colSpan={cols} className="h-24 text-center text-sm text-muted-foreground">Loading…</TableCell></TableRow>
+            ) : shown.length === 0 ? (
+              <TableRow><TableCell colSpan={cols} className="h-24 text-center text-sm text-muted-foreground">
+                {tab === "open" ? "Everything has been remitted." : tab === "remitted" ? "Nothing remitted yet." : "No Everon payments or remittances yet"}
+              </TableCell></TableRow>
+            ) : shown.map(({ t, balance }) => {
               const pay = isPayment(t);
               return (
-                <TableRow key={t.id} className="hover:bg-muted/30">
+                <TableRow key={t.id} className={cn("hover:bg-muted/30", t.marked && "bg-muted/20")}>
                   <TableCell className="text-sm whitespace-nowrap">{formatDate(t.txn_date)}</TableCell>
                   <TableCell className="text-sm">
                     {pay ? (
@@ -278,7 +364,7 @@ export default function EveronPage() {
                   <TableCell className="text-sm text-muted-foreground">{t.cash_accounts?.name || "—"}</TableCell>
                   <TableCell className="text-sm text-right tabular-nums text-success">{pay ? peso(Number(t.amount)) : ""}</TableCell>
                   <TableCell className="text-sm text-right tabular-nums">{pay ? "" : peso(Number(t.amount))}</TableCell>
-                  <TableCell className={cn("text-sm text-right tabular-nums font-medium", balance < 0 && "text-destructive")}>{peso(balance)}</TableCell>
+                  {showBalance && <TableCell className={cn("text-sm text-right tabular-nums font-medium", balance < 0 && "text-destructive")}>{peso(balance)}</TableCell>}
                   <TableCell className="text-xs whitespace-nowrap">
                     {pay ? (
                       t.remitted_by ? (
@@ -289,7 +375,7 @@ export default function EveronPage() {
                           <span className="text-muted-foreground"> · no account · </span>
                           <button
                             type="button" className="text-muted-foreground underline underline-offset-2"
-                            onClick={() => { if (confirm("Put this payment back to not remitted?")) unmarkMut.mutate(t.id); }}
+                            onClick={() => { if (confirm("Put this payment back to not remitted? What is owed goes back up by it.")) unmarkMut.mutate(t.id); }}
                           >undo</button>
                         </span>
                       ) : (
@@ -304,7 +390,7 @@ export default function EveronPage() {
                     )}
                   </TableCell>
                   <TableCell className="text-right">
-                    {!pay && (
+                    {!pay && !t.marked && (
                       <Button
                         variant="ghost" size="icon" className="h-7 w-7 rounded-md" title="Delete remittance"
                         onClick={() => { if (confirm(`Delete this ${peso(Number(t.amount))} remittance? The money goes back into ${t.cash_accounts?.name || "the account"}${covered.get(t.id)?.length ? ` and its ${covered.get(t.id)!.length} invoice(s) go back to not remitted` : ""}.`)) deleteMut.mutate(t.id); }}
@@ -320,7 +406,7 @@ export default function EveronPage() {
         </Table>
       </div>
       <p className="text-xs text-muted-foreground">
-        Everon payments appear here when an invoice is marked paid in Everon, and leave when it is unmarked. Any money out recorded with the category "{EVERON_REMITTANCE}", on the Bank or Cash page too, counts as a remittance.
+        Everon payments appear here when an invoice is marked paid in Everon, and leave when it is unmarked. Any money out recorded with the category "{EVERON_REMITTANCE}", on the Bank or Cash page too, counts as a remittance. So does marking invoices remitted with no account: don't add a Bank line for those as well, or the remittance counts twice.
       </p>
 
       <Dialog open={remitOpen} onOpenChange={setRemitOpen}>
@@ -403,8 +489,8 @@ export default function EveronPage() {
             )}
             {noAccount ? (
               <p className="text-xs text-muted-foreground">
-                This only marks the ticked invoices as remitted. No money-out is recorded here, so what is owed ({peso(owed)}) goes down
-                when you add the transaction on the Bank page with the category "{EVERON_REMITTANCE}".
+                Marks the ticked invoices remitted and lowers what is owed ({peso(owed)}) by their total. No bank line is recorded.
+                Don't also add one on the Bank page with the category "{EVERON_REMITTANCE}", or it counts twice.
               </p>
             ) : (
             <p className="text-xs text-muted-foreground">
