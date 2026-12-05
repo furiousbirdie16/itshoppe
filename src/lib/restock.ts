@@ -192,6 +192,19 @@ export function itemDemand(p: {
     rate = usedUnits / minDays;
     spreadDays = minDays;
   }
+  // Every sale fell on a day counted as short of stock — typical of an item
+  // bought in and sold straight away, or one whose records never quite add
+  // up. Leaving those days out left nothing, and a rate of 0 hid an item that
+  // plainly sells. Spread what sold over the days it existed instead.
+  if (usedUnits <= 0) {
+    let counted = 0;
+    for (const [k, u] of soldOn) if (k >= 1 && k <= Math.min(HISTORY_DAYS, age)) counted += u;
+    if (counted > 0) {
+      rate = counted / span;
+      usedUnits = counted;
+      spreadDays = span;
+    }
+  }
   return { rate, usedUnits, usedDays, shortDays, leftOut, included, spreadDays };
 }
 
@@ -254,9 +267,11 @@ export interface ReorderPlan {
  *
  * Groups:
  * - now: will run short before a new order could arrive (what is on order
- *   included), or below its minimum with nothing on order while still selling.
+ *   included), or below its minimum (or out of stock) with nothing on order
+ *   while still selling.
  * - ordered: low or due soon, but what is on order covers it.
- * - watch: below its minimum but not selling, or due to be ordered within two weeks.
+ * - watch: below its minimum or out of stock but not selling, or due to be
+ *   ordered within two weeks.
  * - ok: nothing to do.
  */
 /**
@@ -314,7 +329,9 @@ export function planReorder(p: {
 }): ReorderPlan {
   const stock = Math.max(0, p.stock);
   const min = Math.max(0, Number(p.minStock || 0));
-  const belowMin = min > 0 && stock <= min;
+  // Out of stock counts as below the minimum even when none is set: an item at
+  // 0 with nothing on order would otherwise read as "ok" and drop off the list.
+  const belowMin = (min > 0 && stock <= min) || p.stock <= 0;
   const daysLeft = p.rate > 0 ? stock / p.rate : Infinity;
   const projection = p.incoming
     ? projectStock(stock, p.rate, p.incoming, p.leadDays)

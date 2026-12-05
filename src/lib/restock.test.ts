@@ -74,6 +74,13 @@ describe("planReorder", () => {
     expect(p.suggested).toBe(197);
     expect(p.orderByDays).toBe(12);
   });
+  it("watches an item out of stock with no minimum set and no recent sales", () => {
+    // The PDU 6 Gang Aluminum case: at 0, nothing on order, no minimum — it used to read as "ok".
+    expect(planReorder({ stock: 0, onOrder: 0, rate: 0, leadDays: 10, coverDays: 30 }).group).toBe("watch");
+  });
+  it("orders now when out of stock with no minimum set and still selling", () => {
+    expect(planReorder({ stock: 0, onOrder: 0, rate: 0.2, leadDays: 10, coverDays: 30 }).group).toBe("now");
+  });
   it("leaves healthy stock alone", () => {
     expect(planReorder({ stock: 500, onOrder: 0, rate: 2, leadDays: 10, coverDays: 30 })).toMatchObject({ group: "ok", suggested: 0 });
   });
@@ -115,6 +122,15 @@ describe("itemDemand", () => {
     const d = itemDemand({ ...base, sales: daily(1, 1, 90), stockNow: 50, receipts: [{ daysAgo: 5, units: 100 }] });
     expect(d.shortDays).toBe(0);
     expect(d.usedDays).toBe(90);
+  });
+
+  it("still counts sales when every sale fell on a day short of stock", () => {
+    // Bought in and sold the same day, three times: each day started at 0.
+    const sales = [10, 40, 70].map((d) => ({ id: `s${d}`, ref: "INV", daysAgo: d, units: 1 }));
+    const receipts = [10, 40, 70].map((d) => ({ daysAgo: d, units: 1 }));
+    const d = itemDemand({ ...base, sales, stockNow: 0, receipts });
+    expect(d.rate).toBeCloseTo(3 / 90);
+    expect(planReorder({ stock: 0, onOrder: 0, rate: d.rate, leadDays: 10, coverDays: 30 }).group).toBe("now");
   });
 
   it("counts receipts and corrections when rebuilding stock", () => {

@@ -55,7 +55,7 @@ const COVER_DAYS = 30;
 const GROUPS: { v: Group; label: string; hint: string }[] = [
   { v: "now", label: "Order now", hint: "Will run short before a new order could arrive, or below its minimum with nothing on order." },
   { v: "ordered", label: "On order", hint: "Low or due soon, with an order already coming. The order-by date says when more is needed." },
-  { v: "watch", label: "Watch", hint: "Below its minimum but not selling, or due to be ordered within two weeks." },
+  { v: "watch", label: "Watch", hint: "Out of stock or below its minimum but not selling lately, or due to be ordered within two weeks." },
 ];
 
 interface SaleRow {
@@ -268,7 +268,12 @@ export default function LowStockAlertsPage() {
     );
   }, [items, salesRows, orders, onOrderByItem, itemSupplierMap, lastCostMap, leadTimeBySupplier, receiptsByItem, adjustmentsByItem, includeIds, today]);
 
-  const listed = useMemo(() => rows.filter((r) => r.plan.group !== "ok"), [rows]);
+  // Discontinued and inactive items are not bought again, so they stay off
+  // the list even when out of stock.
+  const listed = useMemo(
+    () => rows.filter((r) => r.plan.group !== "ok" && r.item.status !== "discontinued" && r.item.status !== "inactive"),
+    [rows],
+  );
 
   const supplierOptions = useMemo(
     () => Array.from(new Set(listed.map((r) => r.supplier?.name).filter(Boolean) as string[])).sort(),
