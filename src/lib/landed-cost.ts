@@ -11,6 +11,8 @@
  * Pure, so the arithmetic can be checked without a database.
  */
 
+import { correctWithCargo, type PoItemCosting } from "./receipt-cost";
+
 export interface CargoLine {
   id: string;
   qty: number;
@@ -215,6 +217,11 @@ export interface CostReviewRow {
   /** Unit cost in the order's currency, quantity-weighted across the item's lines. */
   foreignCost: number;
   cbmPerUnit: number | null;
+  /**
+   * True when part of this PO was already costed on receipt: the new cost is
+   * that cost corrected by the difference, not a second average.
+   */
+  corrected: boolean;
 }
 
 /**
@@ -227,6 +234,8 @@ export function buildCostReview(
   allocation: Allocation,
   items: Record<string, ReviewItem>,
   marginTargetPercent: number,
+  /** What each item's cost already holds of this PO, from receipt or an earlier apply. */
+  costing: Record<string, PoItemCosting> = {},
 ): CostReviewRow[] {
   const byItem = new Map<string, ReviewLine[]>();
   for (const l of lines) {
@@ -246,13 +255,16 @@ export function buildCostReview(
     const ownCbm = group.reduce((s, l) => s + Math.max(num(l.ownCbm), 0), 0);
     const qtyWithOwnCbm = group.filter((l) => num(l.ownCbm) > 0).reduce((s, l) => s + Math.max(num(l.qty), 0), 0);
 
-    const avg = weightedAverageCost({
-      currentCost: item.currentCost,
-      stockNow: item.stockNow,
-      ordered,
-      received,
-      landed,
-    });
+    const already = costing[itemId];
+    const avg = already && already.units > 0
+      ? correctWithCargo({ currentCost: item.currentCost, stockNow: item.stockNow, ordered, costing: already, landed })
+      : weightedAverageCost({
+        currentCost: item.currentCost,
+        stockNow: item.stockNow,
+        ordered,
+        received,
+        landed,
+      });
     const margin = marginOf(item.sellingPrice, avg.cost);
     rows.push({
       itemId,
@@ -271,6 +283,7 @@ export function buildCostReview(
       belowTarget: margin !== null && margin * 100 < marginTargetPercent,
       foreignCost,
       cbmPerUnit: cbmPerUnit(ownCbm, qtyWithOwnCbm),
+      corrected: !!already && already.units > 0,
     });
   }
   return rows.sort((a, b) => a.itemName.localeCompare(b.itemName));

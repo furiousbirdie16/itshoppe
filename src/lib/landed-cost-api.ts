@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { CargoBox } from "./landed-cost";
+import type { PoItemCosting } from "./receipt-cost";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -68,6 +69,39 @@ export interface LandedCostRow {
   cbm_per_unit?: number | null;
   /** Pesos of cargo per piece on this shipment. */
   cargo_per_unit?: number | null;
+  /** Pieces of this PO the new cost includes — remembered so they are not averaged in again. */
+  costed_units?: number | null;
+}
+
+/**
+ * What each item's cost already holds of a PO: pieces and landed cost each,
+ * by item id. Set on receipt or by applying cargo.
+ */
+export async function getPoItemCosts(poId: string): Promise<Record<string, PoItemCosting>> {
+  const { data, error } = await db.from("overseas_po_item_costs").select("item_id, units, landed").eq("po_id", poId);
+  if (error) throw error;
+  const out: Record<string, PoItemCosting> = {};
+  for (const r of data || []) out[r.item_id] = { units: Number(r.units || 0), landed: Number(r.landed || 0) };
+  return out;
+}
+
+export interface ReceiptCostRow {
+  item_id: string;
+  /** New RMB cost; leave out to keep the current one. */
+  rmb_cost?: number | null;
+  /** New peso cost at the PO's branch; leave out to keep it. */
+  new_cost?: number | null;
+  /** Pieces the new peso cost takes in, and their landed cost each. */
+  units?: number | null;
+  landed?: number | null;
+}
+
+/** Costs chosen when receiving an overseas PO; admin only, all or nothing. */
+export async function applyReceiptCosts(poId: string, rows: ReceiptCostRow[]): Promise<number> {
+  if (rows.length === 0) return 0;
+  const { data, error } = await db.rpc("apply_receipt_costs", { _po_id: poId, _rows: rows });
+  if (error) throw error;
+  return Number(data || 0);
 }
 
 /** Apply reviewed costs; admin only, all or nothing. Returns how many items changed. */

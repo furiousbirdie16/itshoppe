@@ -47,6 +47,9 @@ import { BranchScope } from "@/components/BranchScope";
 import { supabase } from "@/integrations/supabase/client";
 import { FileText, Image as ImageIcon, ExternalLink } from "lucide-react";
 import { CargoCostDialog } from "@/components/CargoCostDialog";
+import { ReceiptCostReview } from "@/components/ReceiptCostReview";
+import { applyReceiptCosts, getPoCargo, getPoItemCosts, getStockAndCost, type ReceiptCostRow as ReceiptCostApiRow } from "@/lib/landed-cost-api";
+import { buildReceiptCostRows, type ReceiptCostRow } from "@/lib/receipt-cost";
 import { docNo } from "@/lib/doc-number";
 import { cn } from "@/lib/utils";
 import { searchMatches } from "@/lib/search";
@@ -300,6 +303,9 @@ export default function OverseasPurchaseOrdersPage() {
   const [receiveBranchId, setReceiveBranchId] = useState<string>("");
   const [receiveQtys, setReceiveQtys] = useState<Record<string, number>>({});
   const [undoQtys, setUndoQtys] = useState<Record<string, number>>({});
+  // Admins confirm cost changes after entering quantities: the second step.
+  const [receiveCostRows, setReceiveCostRows] = useState<ReceiptCostRow[] | null>(null);
+  const [preparingCosts, setPreparingCosts] = useState(false);
   const [receiveLocations, setReceiveLocations] = useState<Record<string, "warehouse" | "store">>({});
   const [receiveDate, setReceiveDate] = useState<string>(new Date().toISOString().split("T")[0]);
 
@@ -837,7 +843,7 @@ export default function OverseasPurchaseOrdersPage() {
 
 
   const receiveMut = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (costs: ReceiptCostApiRow[] = []): Promise<{ costCount: number; costError: string | null } | undefined> => {
       const itemsToReceive = Object.entries(receiveQtys)
         .filter(([, qty]) => qty > 0)
         .map(([poItemId, qty]) => {
@@ -856,8 +862,16 @@ export default function OverseasPurchaseOrdersPage() {
       const po: any = (orders as any[]).find((o: any) => o.id === receiveOpen);
       const override = isAdmin && receiveBranchId && receiveBranchId !== po?.branch_id ? receiveBranchId : null;
       await receiveOverseasPO(receiveOpen!, itemsToReceive, receiveDate, override);
+      // The stock is in; a cost update that fails must not look like a failed
+      // receipt, or it would be received a second time.
+      try {
+        return { costCount: await applyReceiptCosts(receiveOpen!, costs), costError: null };
+      } catch (e: any) {
+        return { costCount: 0, costError: e?.message || "unknown error" };
+      }
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
+      if (!res) return;
       queryClient.invalidateQueries({ queryKey: ["overseas_pos"] });
       queryClient.invalidateQueries({ queryKey: ["overseas_po_items", receiveOpen] });
       queryClient.invalidateQueries({ queryKey: ["overseas_po_items_all"] });
@@ -869,10 +883,76 @@ export default function OverseasPurchaseOrdersPage() {
       setUndoQtys({});
       setReceiveLocations({});
       setReceiveDate(new Date().toISOString().split("T")[0]);
-      toast.success("Items received and added to stock");
+      setReceiveCostRows(null);
+      if (res.costCount > 0) {
+        queryClient.invalidateQueries({ queryKey: ["items-with-stock"] });
+        queryClient.invalidateQueries({ queryKey: ["item_branch_stock"] });
+        queryClient.invalidateQueries({ queryKey: ["item_cost_history"] });
+        queryClient.invalidateQueries({ queryKey: ["overseas_po_item_costs"] });
+      }
+      if (res.costError) toast.error(`Items received, but costs were not updated: ${res.costError}`);
+      else toast.success(res.costCount > 0
+        ? `Items received; costs updated for ${res.costCount} item${res.costCount === 1 ? "" : "s"}`
+        : "Items received and added to stock");
     },
     onError: (e: any) => toast.error(e.message),
   });
+
+  /**
+   * Confirm Receipt. Admins first see what each item's RMB and peso cost
+   * would become; others (who do not see costs) receive straight away.
+   */
+  const startReceive = async () => {
+    if (!isAdmin) { receiveMut.mutate([]); return; }
+    const po: any = (orders as any[]).find((o: any) => o.id === receiveOpen);
+    const branch = (receiveBranchId || po?.branch_id || null) as string | null;
+    const receivingIds = [...new Set(
+      (receiveItems as any[]).filter((pi) => pi.item_id && (receiveQtys[pi.id] || 0) > 0).map((pi) => pi.item_id as string),
+    )];
+    if (!po || receivingIds.length === 0) { receiveMut.mutate([]); return; }
+    setPreparingCosts(true);
+    try {
+      const [stock, costing, cargo] = await Promise.all([
+        getStockAndCost(receivingIds, branch),
+        // Before the database has the table: nothing recorded yet.
+        getPoItemCosts(po.id).catch(() => ({})),
+        getPoCargo(po.id).catch(() => null),
+      ]);
+      const items: Record<string, any> = {};
+      for (const pi of receiveItems as any[]) {
+        if (!pi.item_id || !pi.items || items[pi.item_id]) continue;
+        const it = pi.items;
+        items[pi.item_id] = {
+          rmbCost: Number(it.cost_price_rmb || 0),
+          cargoPerUnit: it.cargo_cost_per_unit == null ? null : Number(it.cargo_cost_per_unit),
+          currentCost: Number(stock[pi.item_id]?.cost ?? it.cost_price ?? 0),
+          stockBefore: Number(stock[pi.item_id]?.qty || 0),
+        };
+      }
+      const rows = buildReceiptCostRows({
+        lines: (receiveItems as any[]).map((pi) => ({
+          itemId: pi.item_id,
+          itemName: pi.items?.name || pi.item_name,
+          qty: Number(pi.quantity || 0),
+          received: Number(pi.received_quantity || 0),
+          receiving: Number(receiveQtys[pi.id] || 0),
+          unitCost: Number(pi.unit_cost || 0),
+        })),
+        items,
+        costing,
+        // Cargo applied before receipts were tracked costed the whole order.
+        costedByCargo: !!cargo?.applied_at && Object.keys(costing).length === 0,
+        currency: po.currency || "",
+        rate: Number(po.exchange_rate || 1),
+      });
+      if (rows.length === 0) receiveMut.mutate([]);
+      else setReceiveCostRows(rows);
+    } catch (e: any) {
+      toast.error(e?.message || "Could not load costs");
+    } finally {
+      setPreparingCosts(false);
+    }
+  };
 
   const undoMut = useMutation({
     mutationFn: async () => {
@@ -2050,9 +2130,22 @@ export default function OverseasPurchaseOrdersPage() {
       </Dialog>
 
       {/* Receive Dialog */}
-      <Dialog open={!!receiveOpen} onOpenChange={() => { setReceiveOpen(null); setReceiveQtys({}); setUndoQtys({}); setReceiveLocations({}); setReceiveDate(new Date().toISOString().split("T")[0]); }}>
+      <Dialog open={!!receiveOpen} onOpenChange={() => { setReceiveOpen(null); setReceiveQtys({}); setUndoQtys({}); setReceiveLocations({}); setReceiveDate(new Date().toISOString().split("T")[0]); setReceiveCostRows(null); }}>
         <DialogContent className="max-w-2xl">
-          <DialogHeader><DialogTitle className="text-lg">Receive / Undo Items</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle className="text-lg">{receiveCostRows ? "Receive · update costs" : "Receive / Undo Items"}</DialogTitle></DialogHeader>
+          {receiveCostRows ? (() => {
+            const po: any = (orders as any[]).find((o: any) => o.id === receiveOpen);
+            return (
+              <ReceiptCostReview
+                rows={receiveCostRows}
+                currency={po?.currency || ""}
+                rate={Number(po?.exchange_rate || 1)}
+                pending={receiveMut.isPending}
+                onBack={() => setReceiveCostRows(null)}
+                onConfirm={(costs) => receiveMut.mutate(costs)}
+              />
+            );
+          })() : (<>
           {(() => {
             const po: any = (orders as any[]).find((o: any) => o.id === receiveOpen);
             const originalBranch = branches.find(b => b.id === po?.branch_id);
@@ -2172,9 +2265,10 @@ export default function OverseasPurchaseOrdersPage() {
             })}
           </div>
           <div className="flex gap-2 mt-2">
-            <Button onClick={() => receiveMut.mutate()} disabled={receiveMut.isPending || Object.values(receiveQtys).every((v) => !v)} className="flex-1 rounded-lg h-9">Confirm Receipt</Button>
+            <Button onClick={startReceive} disabled={receiveMut.isPending || preparingCosts || Object.values(receiveQtys).every((v) => !v)} className="flex-1 rounded-lg h-9">{preparingCosts ? "Loading costs…" : "Confirm Receipt"}</Button>
             <Button variant="outline" onClick={() => undoMut.mutate()} disabled={undoMut.isPending || Object.values(undoQtys).every((v) => !v)} className="flex-1 rounded-lg h-9 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive">Undo Receipt</Button>
           </div>
+          </>)}
         </DialogContent>
       </Dialog>
 

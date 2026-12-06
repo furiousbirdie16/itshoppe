@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getOverseasPOItems } from "@/lib/api";
-import { applyLandedCosts, getMarginTarget, getPoCargo, getStockAndCost, savePoCargo } from "@/lib/landed-cost-api";
+import { applyLandedCosts, getMarginTarget, getPoCargo, getPoItemCosts, getStockAndCost, savePoCargo } from "@/lib/landed-cost-api";
 import { allocateCargo, buildCostReview, type CargoBox } from "@/lib/landed-cost";
 import { peso } from "@/lib/currency";
 import { docNo } from "@/lib/doc-number";
@@ -57,6 +57,14 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
     enabled: open && itemIds.length > 0,
   });
   const { data: marginTarget = 20 } = useQuery({ queryKey: ["margin-target"], queryFn: getMarginTarget, enabled: open });
+  // Pieces of this PO already in each item's cost (from receipt or an earlier
+  // apply): those are corrected, not averaged in again. Empty on a database
+  // without the table yet, which leaves the old averaging in place.
+  const { data: costing = {} } = useQuery({
+    queryKey: ["overseas_po_item_costs", poId],
+    queryFn: () => getPoItemCosts(poId).catch(() => ({})),
+    enabled: open && !!poId,
+  });
 
   const [step, setStep] = useState<"cargo" | "review">("cargo");
   const [cargoAmount, setCargoAmount] = useState("");
@@ -179,8 +187,9 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
       allocation,
       items,
       marginTarget,
+      costing,
     );
-  }, [lines, stock, ownCbm, allocation, marginTarget]);
+  }, [lines, stock, ownCbm, allocation, marginTarget, costing]);
 
   const persist = () => savePoCargo(poId, {
     cargo_amount: n(cargoAmount),
@@ -220,6 +229,8 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
           cbm_per_unit: r.cbmPerUnit,
           // Landed is goods plus cargo, so what is left after the goods is cargo.
           cargo_per_unit: Math.max(r.landed - r.foreignCost * Number(po?.exchange_rate || 1), 0),
+          // The new cost now holds the whole order at this landed cost.
+          costed_units: r.ordered,
         }));
       return applyLandedCosts(poId, rows);
     },
@@ -227,6 +238,7 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
       queryClient.invalidateQueries({ queryKey: ["overseas_po_cargo", poId] });
       queryClient.invalidateQueries({ queryKey: ["overseas_po_cargo_applied"] });
       queryClient.invalidateQueries({ queryKey: ["overseas_po_items", poId] });
+      queryClient.invalidateQueries({ queryKey: ["overseas_po_item_costs", poId] });
       queryClient.invalidateQueries({ queryKey: ["items"] });
       queryClient.invalidateQueries({ queryKey: ["items-with-stock"] });
       queryClient.invalidateQueries({ queryKey: ["item_branch_stock"] });
@@ -267,7 +279,15 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
         {saved?.applied_at && step === "cargo" && (
           <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
             Costs from this shipment were already applied on {new Date(saved.applied_at).toLocaleDateString()}
-            {saved.applied_by_email ? ` by ${saved.applied_by_email}` : ""}. Applying again averages them in a second time.
+            {saved.applied_by_email ? ` by ${saved.applied_by_email}` : ""}.{" "}
+            {review.length > 0 && review.every((r) => r.corrected)
+              ? "Applying again corrects them to the new figures; nothing is counted twice."
+              : "Applying again averages them in a second time."}
+          </p>
+        )}
+        {!saved?.applied_at && step === "cargo" && Object.keys(costing).length > 0 && (
+          <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+            Costs were already updated when this PO was received, using the last cargo cost. Applying corrects them to this cargo bill.
           </p>
         )}
 
@@ -541,6 +561,7 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
                       <span className="text-sm font-semibold">{peso(r.newCost)}</span>
                       {/* Quiet on purpose: the averaged cost is the one that counts. */}
                       <span className="block text-[10px] text-muted-foreground">latest landed {peso(r.landed)}</span>
+                      {r.corrected && <span className="block text-[10px] text-muted-foreground">corrects cost set on receipt</span>}
                     </TableCell>
                     <TableCell className={cn("text-right text-sm tabular-nums", r.change && r.change > 0 ? "text-destructive" : r.change && r.change < 0 ? "text-success" : "text-muted-foreground")}>
                       {pct(r.change)}
