@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Copy, Info, Plus, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Copy, Info, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -197,6 +197,8 @@ export function PriceListSearch({
   // The column under the mouse, lit up the whole way down (rows light up on
   // their own hover), so a spec can be followed down and a model across.
   const [hoverCol, setHoverCol] = useState<string | null>(null);
+  // Phones: the filters fold away behind one button.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const q = useDebounced(query, 250);
 
   // Opens on the brand you last looked at, else the newest active list.
@@ -340,6 +342,7 @@ export function PriceListSearch({
   // is one unbroken strip.
   const cellCls = (key: string) => cn("md:self-stretch md:px-1.5 md:py-2", hoverCol === key && "md:bg-primary/[0.07]");
   const filtersOn = category !== ALL || type !== ALL || Object.values(spec).some(Boolean);
+  const filterCount = [category !== ALL, type !== ALL, ...Object.values(spec).map(Boolean)].filter(Boolean).length;
 
   const specFilter = (k: "mp" | "shape" | "place", label: string, values: string[] | undefined) =>
     values && values.length > 0 ? (
@@ -381,7 +384,40 @@ export function PriceListSearch({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Phones: one Filters button and the sort menu side by side; the
+          filters open under them. Wider screens show the filters as a row. */}
+      <div className="flex gap-2 md:hidden">
+        <Button
+          type="button"
+          variant="outline"
+          className={cn("h-9 flex-1 justify-start text-sm font-normal", filterCount > 0 && "border-primary text-primary")}
+          onClick={() => setFiltersOpen((o) => !o)}
+          aria-expanded={filtersOpen}
+        >
+          <SlidersHorizontal className="mr-2 h-3.5 w-3.5" />
+          Filters{filterCount > 0 ? ` (${filterCount})` : ""}
+          <ChevronDown className={cn("ml-auto h-4 w-4 opacity-60 transition-transform", filtersOpen && "rotate-180")} />
+        </Button>
+        <Select
+          value={sort ? `${sort.key}:${sort.dir}` : "best"}
+          onValueChange={(v) => {
+            if (v === "best") return setSort(null);
+            const [key, dir] = v.split(":");
+            setSort({ key, dir: dir as SortDir });
+          }}
+        >
+          <SelectTrigger className="h-9 flex-1 text-sm" aria-label="Sort"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="best">Best match</SelectItem>
+            {priceCols.flatMap((c) => [
+              <SelectItem key={`${c.key}:asc`} value={`${c.key}:asc`}>{c.label}: low to high</SelectItem>,
+              <SelectItem key={`${c.key}:desc`} value={`${c.key}:desc`}>{c.label}: high to low</SelectItem>,
+            ])}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className={cn("flex-wrap items-center gap-2 md:flex", filtersOpen ? "flex rounded-lg border bg-muted/30 p-2 md:border-0 md:bg-transparent md:p-0" : "hidden")}>
         {typeNames.length > 0 && (
           <Select value={type} onValueChange={setType}>
             <SelectTrigger className="h-9 w-[calc(50%-4px)] text-sm sm:w-44" aria-label="Type"><SelectValue /></SelectTrigger>
@@ -410,25 +446,6 @@ export function PriceListSearch({
           <ColumnVisibilityMenu columns={columnDefs} visible={shown.visible} onToggle={shown.toggle} onReset={shown.reset} />
         </div>
       </div>
-
-      {/* Phones have no column headings to click, so sorting is a menu. */}
-      <Select
-        value={sort ? `${sort.key}:${sort.dir}` : "best"}
-        onValueChange={(v) => {
-          if (v === "best") return setSort(null);
-          const [key, dir] = v.split(":");
-          setSort({ key, dir: dir as SortDir });
-        }}
-      >
-        <SelectTrigger className="h-9 w-full text-sm md:hidden" aria-label="Sort"><SelectValue /></SelectTrigger>
-        <SelectContent>
-          <SelectItem value="best">Sort: best match</SelectItem>
-          {priceCols.flatMap((c) => [
-            <SelectItem key={`${c.key}:asc`} value={`${c.key}:asc`}>{c.label}: low to high</SelectItem>,
-            <SelectItem key={`${c.key}:desc`} value={`${c.key}:desc`}>{c.label}: high to low</SelectItem>,
-          ])}
-        </SelectContent>
-      </Select>
 
       <p className="text-[11px] text-muted-foreground">
         {isFetching
@@ -503,7 +520,8 @@ export function PriceListSearch({
                       return (
                         // Wraps rather than cuts off: a model number half-shown is no use.
                         <span key={c.key} className={cn("flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 md:content-start", cellCls(c.key))} onMouseEnter={() => setHoverCol(c.key)}>
-                          <span className="font-medium [overflow-wrap:anywhere]">{r.model}</span>
+                          {/* Phones: the model is the heading of its card. */}
+                          <span className="text-base font-semibold leading-snug [overflow-wrap:anywhere] md:text-sm md:font-medium">{r.model}</span>
                           <Tags r={r} />
                         </span>
                       );
@@ -528,26 +546,26 @@ export function PriceListSearch({
                       </span>
                     );
                   })}
-                  {/* Phones: specs on one line, then the description if shown, then prices. */}
+                  {/* Phones: specs and category under the model, then prices. The
+                      description is behind the arrow — in full it filled the screen. */}
                   {specLine && <span className="mt-0.5 block text-xs md:hidden">{specLine}</span>}
-                  {shown.isVisible("description") && !open && (
-                    <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground md:hidden">{r.description || "—"}</span>
-                  )}
-                  <span className="mt-0.5 block truncate text-[11px] text-muted-foreground md:hidden">
+                  <span className="mt-0.5 block truncate text-xs text-muted-foreground md:hidden">
                     {[r.type, r.category].filter(Boolean).join(" · ")}
                   </span>
-                  <span className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 md:hidden">
-                    {priceCols.map((c) => {
-                      const v = c.price!(r);
-                      return (
-                        <span key={c.key} className="text-xs">
-                          <span className="text-muted-foreground">{c.label} </span>
-                          <span className={cn("tabular-nums", c.strong && "font-semibold")}>{v != null ? peso(v) : "—"}</span>
-                        </span>
-                      );
-                    })}
-                    {multi && r.warranty && <span className="text-xs text-muted-foreground">{r.warranty}</span>}
-                  </span>
+                  {!open && (
+                    <span className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 md:hidden">
+                      {priceCols.map((c) => {
+                        const v = c.price!(r);
+                        return (
+                          <span key={c.key} className="flex items-baseline justify-between gap-2 text-xs">
+                            <span className="text-muted-foreground">{c.label}</span>
+                            <span className={cn("tabular-nums text-foreground", c.strong && "font-semibold")}>{v != null ? peso(v) : "—"}</span>
+                          </span>
+                        );
+                      })}
+                      {multi && r.warranty && <span className="col-span-2 text-[11px] text-muted-foreground">Warranty {r.warranty}</span>}
+                    </span>
+                  )}
                   {/* Top-right on phones, last column on wider screens. */}
                   <span className="absolute right-2 top-2 md:static md:flex md:justify-end md:py-1.5" onMouseEnter={() => setHoverCol(null)}>
                     {onPick ? (
