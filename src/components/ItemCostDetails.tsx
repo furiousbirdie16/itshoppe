@@ -99,7 +99,9 @@ export function ItemCostDetails({ item, isAdmin, branchId, branchLabel }: Props)
       key: "php", label: "PHP cost", show: peso(Number(item.cost_price || 0)), adminOnly: true,
       hint: editing ? (branchId ? `For ${branchLabel}` : "Sets every branch") : landed !== null ? `Last landed ${peso(landed)}` : undefined,
     },
-    { key: "rate", label: "Conversion rate", show: rate !== null ? `₱${rate.toLocaleString(undefined, { maximumFractionDigits: 4 })} per ¥1` : "—", adminOnly: true },
+    { key: "rate", label: "Conversion rate", show: rate !== null ? (
+        <>₱{rate.toLocaleString(undefined, { maximumFractionDigits: 4 })}<span className="hidden sm:inline"> per ¥1</span></>
+      ) : "—", adminOnly: true },
     { key: "cargo", label: "Cargo cost", show: cargo !== null ? `${peso(cargo)} / pc` : "—", adminOnly: true },
     { key: "cbm", label: "Cargo size", show: cbm !== null ? `${cbm.toLocaleString(undefined, { maximumFractionDigits: 6 })} CBM / pc` : "—", suffix: "CBM" },
     { key: "box", label: "Qty per box", show: box !== null ? `${box} pcs` : "—", suffix: "pcs" },
@@ -107,8 +109,10 @@ export function ItemCostDetails({ item, isAdmin, branchId, branchLabel }: Props)
   const shown = fields.filter((f) => isAdmin || !f.adminOnly);
 
   return (
-    <div className="flex flex-wrap items-start gap-x-6 gap-y-3 px-2 py-2.5">
-      <div className="grid flex-1 grid-cols-2 gap-x-6 gap-y-2.5 sm:grid-cols-3 lg:grid-cols-6">
+    // Phones: the fields take the full width and the buttons sit below them,
+    // so neither the values nor the inputs are squeezed by the Edit button.
+    <div className="flex flex-col gap-3 px-2 py-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:gap-x-6">
+      <div className="grid w-full grid-cols-2 gap-x-4 gap-y-3 sm:w-auto sm:flex-1 sm:gap-x-6 sm:gap-y-2.5 sm:grid-cols-3 lg:grid-cols-6">
         {shown.map((f) => (
           <div key={f.key} className="min-w-0">
             <div className="text-[11px] text-muted-foreground">{f.label}</div>
@@ -120,28 +124,28 @@ export function ItemCostDetails({ item, isAdmin, branchId, branchLabel }: Props)
                 min={0}
                 value={form[f.key]}
                 onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
-                className="mt-0.5 h-8 text-sm"
+                className="mt-0.5 h-9 w-full px-2.5 text-sm sm:h-8"
                 placeholder={f.suffix ?? "0.00"}
                 aria-label={f.label}
               />
             ) : (
-              <div className="truncate text-sm font-medium tabular-nums">{f.show}</div>
+              <div className="break-words text-sm font-medium tabular-nums sm:truncate">{f.show}</div>
             )}
             {f.hint && <div className="mt-0.5 text-[10px] text-muted-foreground">{f.hint}</div>}
           </div>
         ))}
       </div>
       {isAdmin && (
-        <div className="flex shrink-0 gap-1.5">
+        <div className="flex w-full shrink-0 gap-2 sm:w-auto sm:gap-1.5">
           {editing ? (
             <>
-              <Button variant="ghost" size="sm" className="h-8" onClick={() => setEditing(false)} disabled={saveMut.isPending}>Cancel</Button>
-              <Button size="sm" className="h-8" onClick={() => saveMut.mutate()} disabled={saveMut.isPending}>
+              <Button variant="ghost" size="sm" className="h-9 flex-1 sm:h-8 sm:flex-none" onClick={() => setEditing(false)} disabled={saveMut.isPending}>Cancel</Button>
+              <Button size="sm" className="h-9 flex-1 sm:h-8 sm:flex-none" onClick={() => saveMut.mutate()} disabled={saveMut.isPending}>
                 {saveMut.isPending ? "Saving…" : "Save"}
               </Button>
             </>
           ) : (
-            <Button variant="outline" size="sm" className="h-8" onClick={startEdit}>
+            <Button variant="outline" size="sm" className="h-9 w-full sm:h-8 sm:w-auto" onClick={startEdit}>
               <Pencil className="mr-1.5 h-3.5 w-3.5" /> Edit
             </Button>
           )}
