@@ -121,6 +121,8 @@ export const deletePriceList = async (list: PriceList) => {
   await logActivity("deleted_price_list", "price_list", list.id, { name: list.name, brand: list.brand });
 };
 
+const BOTH_PLACES = "Indoor/Outdoor";
+
 export interface PriceListFacets {
   categories: string[];
   /** The values each spec filter can offer, from this list's models. */
@@ -179,7 +181,12 @@ export async function searchPriceList(opts: {
       .in("price_list_id", opts.priceListIds);
     if (opts.category) q = q.eq("category", opts.category);
     if (opts.categories) q = q.in("category", opts.categories);
-    for (const [k, v] of Object.entries(opts.specs ?? {})) if (v) q = q.eq(`specs->>${k}`, v);
+    for (const [k, v] of Object.entries(opts.specs ?? {})) {
+      if (!v) continue;
+      // A camera for both counts as indoor and as outdoor.
+      if (k === "place" && (v === "Indoor" || v === "Outdoor")) q = q.in(`specs->>${k}`, [v, BOTH_PLACES]);
+      else q = q.eq(`specs->>${k}`, v);
+    }
     for (const t of terms) q = q.filter("search_text", "imatch", termToPattern(t));
     return q.order("sort_order").order("id");
   };

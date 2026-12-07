@@ -210,8 +210,9 @@ export function extractSpecs(input: {
       (f.place && placeFrom(f.place)) ||
       placeFrom(desc) ||
       placeFrom(group) ||
-      // An IP65+ rating means it's built for outdoors.
-      (/\bip6[5-8]\b/i.test(all) ? "Outdoor" : undefined) ||
+      // An IP65+ rating means it can go outdoors. A weatherproof turret or
+      // dome is still what people buy for indoors, so it counts for both.
+      (/\bip6[5-8]\b/i.test(all) ? (specs.shape === "Turret" || specs.shape === "Dome" ? "Indoor/Outdoor" : "Outdoor") : undefined) ||
       // Last resort, the way you'd read the picture: domes go indoors,
       // bullets outdoors.
       (specs.shape === "Dome" ? "Indoor" : specs.shape === "Bullet" ? "Outdoor" : undefined);

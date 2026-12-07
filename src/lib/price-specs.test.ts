@@ -80,3 +80,16 @@ describe("Dahua models", () => {
     expect(mpFrom("1080N/720p@30fps")).toBe("2MP");
   });
 });
+
+describe("weatherproof turrets and domes", () => {
+  const place = (model: string, description = "x") => extractSpecs({ model, category: "1 Series", description, fields: { place: "IP67" } }).place;
+  it("counts them for both indoor and outdoor", () => {
+    expect(place("DH-HAC-HDW1249XN-A-PRO")).toBe("Indoor/Outdoor");
+    expect(place("DH-IPC-HDBW1230E-S5")).toBe("Indoor/Outdoor");
+    expect(place("DS-2CD1327G2-LUF")).toBe("Indoor/Outdoor");
+  });
+  it("keeps bullets outdoor and a supplier's own word", () => {
+    expect(place("DH-HAC-HFW1200CMN")).toBe("Outdoor");
+    expect(place("DS-2CE70DF3T-PF", "2MP Indoor Turret, IP67")).toBe("Indoor");
+  });
+});
