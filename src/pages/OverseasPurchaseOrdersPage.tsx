@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { ExpandToggle, toggleInSet } from "@/components/ExpandToggle";
 import { OverseasPOLinesPanel } from "@/components/OverseasPOLinesPanel";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -159,6 +159,8 @@ export default function OverseasPurchaseOrdersPage() {
   const [lines, setLines] = useState<LineItem[]>([emptyLine()]);
   const dragLines = useDragReorder((from, to) => setLines((l) => moveItem(l, from, to)));
   const [exchangeRate, setExchangeRate] = useState("1");
+  // Typed a rate by hand on this order: stop filling it in automatically.
+  const [rateTyped, setRateTyped] = useState(false);
   const [paidFromAccountId, setPaidFromAccountId] = useState("");
   const [currency, setCurrency] = useState<"USD" | "RMB">("USD");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -461,7 +463,16 @@ export default function OverseasPurchaseOrdersPage() {
   }, [allCashAccounts, fxTxns]);
 
   /** The rate held for the currency this order is in, if any. */
-  const currentRate = fxHoldings.find((h) => h.account.currency === currency)?.averageRate || 0;
+  const heldRate = fxHoldings.find((h) => h.account.currency === currency)?.averageRate || 0;
+  const currentRate = Math.round(heldRate * 10000) / 10000;
+
+  // A new order starts at what the currency is costing you now, and follows
+  // it when the currency or supplier changes, until a rate is typed by hand.
+  // Saved orders keep the rate they were made at.
+  useEffect(() => {
+    if (!open || editing || rateTyped || currentRate <= 0) return;
+    setExchangeRate((prev) => (prev === String(currentRate) ? prev : String(currentRate)));
+  }, [open, editing, rateTyped, currentRate, supplierId]);
 
   // ---- Tracking tab ----
   const [trackOpen, setTrackOpen] = useState(false);
@@ -990,6 +1001,7 @@ export default function OverseasPurchaseOrdersPage() {
     setLines([emptyLine()]);
     setCurrency("USD");
     setExchangeRate("1");
+    setRateTyped(false);
     setPaidFromAccountId("");
     setBranchId(activeBranchId || "");
     setOpen(true);
@@ -1006,6 +1018,7 @@ export default function OverseasPurchaseOrdersPage() {
     setPaymentDueDate((po as any).payment_due_date || "");
     setCurrency(po.currency);
     setExchangeRate(String(po.exchange_rate));
+    setRateTyped(false);
     setPaidFromAccountId((po as any).paid_from_account_id || "");
     setBranchId((po as any).branch_id || "");
     const poItems = await getOverseasPOItems(po.id);
@@ -1546,7 +1559,7 @@ export default function OverseasPurchaseOrdersPage() {
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-medium">Exchange Rate to PHP</Label>
-                <Input type="number" value={exchangeRate} onChange={e => setExchangeRate(e.target.value)} className="h-9" />
+                <Input type="number" value={exchangeRate} onChange={e => { setExchangeRate(e.target.value); setRateTyped(true); }} className="h-9" />
                 {currentRate > 0 && (
                   <p className="text-[11px] text-muted-foreground">
                     Your {currency} cost {peso(currentRate)} each.{" "}
