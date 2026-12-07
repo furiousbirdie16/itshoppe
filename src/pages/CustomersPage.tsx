@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getCustomers, createCustomer, updateCustomer, deleteCustomer, getCustomerSalesActivity, SOLD_INVOICE_STATUSES, getCustomerOrders, mergeCustomers } from "@/lib/api";
+import { getCustomers, createCustomer, updateCustomer, deleteCustomer, getCustomerSalesActivity, SOLD_INVOICE_STATUSES, getCustomerOrders, mergeCustomers, getItems } from "@/lib/api";
+import { ItemSearch } from "@/components/ItemSearch";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAllRows } from "@/lib/paginate";
 import { peso } from "@/lib/currency";
@@ -176,6 +177,8 @@ export default function CustomersPage() {
   const [dateFrom, setDateFrom] = useState<Date | undefined>();
   const [dateTo, setDateTo] = useState<Date | undefined>();
   const [tagFilter, setTagFilter] = useState<string[]>([]);
+  /** An item id: only customers who have bought it. "" for any. */
+  const [boughtItemId, setBoughtItemId] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   // Follow-up dialog state
@@ -220,6 +223,46 @@ export default function CustomersPage() {
         e.orders += 1;
         e.total += Number(inv.total_amount || 0);
         map[inv.customer_id] = e;
+      }
+      return map;
+    },
+  });
+
+  const { data: items = [] } = useQuery({ queryKey: ["items"], queryFn: getItems });
+  const boughtItem = useMemo(() => items.find((i) => i.id === boughtItemId) || null, [items, boughtItemId]);
+
+  /**
+   * Who has bought the chosen item, from invoice lines. An unpaid invoice still
+   * counts — the customer bought it — but cancelled and draft ones do not. The
+   * "Last order between" dates narrow it too, so "bought it in the last 90 days"
+   * is one filter away. Lines typed in by name with no item linked are matched
+   * on the name, or a customer who bought it that way would be missing.
+   */
+  const { data: boughtByCustomer, isFetching: boughtLoading } = useQuery({
+    queryKey: ["customers_bought_item", boughtItemId, boughtItem?.name ?? "", fromStr, toStr],
+    enabled: !!boughtItemId,
+    queryFn: async () => {
+      const lines = (build: (q: any) => any) =>
+        fetchAllRows<any>(() => {
+          let q = supabase
+            .from("invoice_items")
+            .select("id, quantity, invoices!inner(customer_id, status, invoice_date)")
+            .not("invoices.status", "in", "(cancelled,draft)");
+          if (fromStr) q = q.gte("invoices.invoice_date", fromStr);
+          if (toStr) q = q.lte("invoices.invoice_date", toStr);
+          return build(q).order("id");
+        });
+      const [byId, byName] = await Promise.all([
+        lines((q) => q.eq("item_id", boughtItemId)),
+        boughtItem?.name
+          ? lines((q) => q.is("item_id", null).ilike("item_name", boughtItem.name.replace(/[%_\\]/g, (ch: string) => "\\" + ch)))
+          : Promise.resolve([]),
+      ]);
+      const map = new Map<string, number>();
+      for (const l of [...byId, ...byName]) {
+        const cid = l.invoices?.customer_id;
+        if (!cid) continue;
+        map.set(cid, (map.get(cid) || 0) + Number(l.quantity || 0));
       }
       return map;
     },
@@ -356,6 +399,11 @@ export default function CustomersPage() {
     if (countryFilter !== "all" && customer.country !== countryFilter) return false;
     if (provinceFilter !== "all" && customer.province_state !== provinceFilter) return false;
     if (cityFilter !== "all" && customer.city_municipality !== cityFilter) return false;
+    if (boughtItemId) {
+      // Until the lookup answers, show nobody rather than everybody: a full
+      // list under "bought Dry Ice" reads as an answer.
+      if (!boughtByCustomer || !boughtByCustomer.has(customer.id)) return false;
+    }
     if (tagFilter.length > 0) {
       const custTagKeys = new Set((customer.tags || []).map((t) => tagKey(t)));
       const hasAll = tagFilter.every((t) => custTagKeys.has(tagKey(t)));
@@ -507,6 +555,7 @@ export default function CustomersPage() {
     cityFilter !== "all",
     tagFilter.length > 0,
     !!dateFrom || !!dateTo,
+    !!boughtItemId,
   ].filter(Boolean).length;
 
   const resetDrawerFilters = () => {
@@ -519,6 +568,7 @@ export default function CustomersPage() {
     setProvinceFilter("all");
     setCityFilter("all");
     setTagFilter([]);
+    setBoughtItemId("");
     setDateFrom(undefined);
     setDateTo(undefined);
   };
@@ -652,6 +702,32 @@ export default function CustomersPage() {
             </SheetHeader>
             <div className="mt-4 space-y-4">
               <div className="space-y-1.5">
+                <Label className="text-xs font-medium">Bought item</Label>
+                <div className="flex items-center gap-1">
+                  <ItemSearch
+                    items={items}
+                    value={boughtItemId}
+                    onChange={(id) => setBoughtItemId(id)}
+                    placeholder="Any item — search by SKU or name..."
+                    showVariations={false}
+                    className="flex-1"
+                  />
+                  {boughtItemId && (
+                    <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => setBoughtItemId("")} aria-label="Clear bought item">
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </div>
+                {boughtItemId && (
+                  <p className="text-xs text-muted-foreground">
+                    {boughtLoading && !boughtByCustomer
+                      ? "Looking up invoices…"
+                      : `${boughtByCustomer?.size ?? 0} customer${boughtByCustomer?.size === 1 ? "" : "s"} bought this${fromStr || toStr ? " in the dates below" : ""}. Cancelled and draft invoices don't count.`}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
                 <Label className="text-xs font-medium">Paid within</Label>
                 <Select value={activityFilter} onValueChange={(v) => setActivityFilter(v as "all" | ActivityBucket)}>
                   <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
@@ -767,6 +843,15 @@ export default function CustomersPage() {
             </SheetFooter>
           </SheetContent>
         </Sheet>
+
+        {boughtItem && (
+          <Badge variant="secondary" className="h-7 gap-1 pl-2.5 pr-1 text-xs font-normal">
+            Bought: <span className="font-medium">{boughtItem.name}</span>
+            <button type="button" onClick={() => setBoughtItemId("")} className="ml-0.5 rounded p-0.5 hover:bg-background/60" aria-label="Clear bought item">
+              <X className="h-3 w-3" />
+            </button>
+          </Badge>
+        )}
 
         <div className="ml-auto hidden md:block">
           <ColumnVisibilityMenu columns={CUSTOMER_COLUMNS} visible={colVisible} onToggle={toggleCol} onReset={resetCols} />
