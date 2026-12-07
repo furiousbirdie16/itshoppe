@@ -22,6 +22,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { moveItem } from "@/lib/reorder";
 import { useDragReorder } from "@/hooks/use-drag-reorder";
 import { DragHandle } from "@/components/DragHandle";
+import { useLineAdder } from "@/hooks/use-line-adder";
 
 import ExportButton from "@/components/ExportButton";
 import OverseasPOBulkUploadDialog from "@/components/OverseasPOBulkUploadDialog";
@@ -1061,6 +1062,7 @@ export default function OverseasPurchaseOrdersPage() {
   };
 
   const addLine = () => setLines([...lines, emptyLine()]);
+  const lineAdder = useLineAdder(addLine);
   const removeLine = (idx: number) => setLines(lines.filter((_, i) => i !== idx));
 
   const foreignTotal = lines.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.unit_cost) || 0), 0);
@@ -1604,9 +1606,9 @@ export default function OverseasPurchaseOrdersPage() {
             <div>
               <div className="flex items-center justify-between mb-2">
                 <Label className="text-xs font-medium">Items</Label>
-                <Button variant="outline" size="sm" onClick={addLine} className="h-7 text-xs"><Plus className="h-3 w-3 mr-1" />Add Item</Button>
+                <Button variant="outline" size="sm" onClick={lineAdder.add} className="h-7 text-xs"><Plus className="h-3 w-3 mr-1" />Add Item</Button>
               </div>
-               <div className="space-y-2">
+               <div className="space-y-2" {...lineAdder.listProps}>
                  {lines.map((line, idx) => (
                    <div key={idx} {...dragLines.rowProps(idx)} className={cn("space-y-1 border rounded-md p-2 sm:border-0 sm:p-0", dragLines.rowClass(idx))}>
                      <div className="grid grid-cols-1 sm:grid-cols-[36px_1fr_84px_120px_96px] gap-2 sm:items-end">
@@ -1617,7 +1619,15 @@ export default function OverseasPurchaseOrdersPage() {
                          <ItemSearch
                            items={inventoryItems}
                            value={line.item_id}
-                            onChange={(itemId, item) => {
+                           customName={!line.item_id ? line.item_name : undefined}
+                           allowCustom
+                            onChange={(itemId, item, customName) => {
+                              // Typed a name that isn't in inventory: keep it
+                              // as the line's name rather than losing it.
+                              if (!item) {
+                                setLines(lines.map((l, i) => i === idx ? { ...l, item_id: "", item_name: customName || "" } : l));
+                                return;
+                              }
                               // What it cost last time, in this order's own
                               // currency, before the standing figure on the
                               // item — the price actually paid beats the price
@@ -1651,9 +1661,6 @@ export default function OverseasPurchaseOrdersPage() {
                          </div>
                        </div>
                      </div>
-                     {!line.item_id && (
-                       <Input value={line.item_name} onChange={e => updateLine(idx, "item_name", e.target.value)} className="h-7 text-xs" placeholder="Or type item name manually" />
-                     )}
                      {/* Where an auto-filled price came from, so it reads as a
                          suggestion to check rather than a number that appeared. */}
                      {(() => {
@@ -1689,6 +1696,7 @@ export default function OverseasPurchaseOrdersPage() {
                    </div>
                 ))}
               </div>
+              <Button variant="outline" size="sm" onClick={lineAdder.add} className="mt-2 h-8 w-full border-dashed text-xs text-muted-foreground"><Plus className="h-3 w-3 mr-1" />Add Item</Button>
             </div>
 
             {/* Totals */}

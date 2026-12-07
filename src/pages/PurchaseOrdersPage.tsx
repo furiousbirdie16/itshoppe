@@ -17,6 +17,7 @@ import { ItemSearch } from "@/components/ItemSearch";
 import { moveItem } from "@/lib/reorder";
 import { useDragReorder } from "@/hooks/use-drag-reorder";
 import { DragHandle } from "@/components/DragHandle";
+import { useLineAdder } from "@/hooks/use-line-adder";
 import { cn } from "@/lib/utils";
 import { Plus, Trash2, Eye, PackageCheck, ShoppingCart, FileDown, Pencil, Search, ArrowUp, ArrowDown } from "lucide-react";
 import ExportButton from "@/components/ExportButton";
@@ -232,6 +233,7 @@ export default function PurchaseOrdersPage() {
   });
 
   const addEditLine = () => setEditLines([...editLines, { item_id: "", item_name: "", quantity: 0, unit_cost: 0 }]);
+  const editLineAdder = useLineAdder(addEditLine);
   const updateEditLine = (idx: number, field: keyof LineItem, value: any) => {
     const newLines = [...editLines];
     (newLines[idx] as any)[field] = value;
@@ -307,6 +309,7 @@ export default function PurchaseOrdersPage() {
   };
 
   const addLine = () => setLines([...lines, { item_id: "", item_name: "", quantity: 0, unit_cost: 0 }]);
+  const lineAdder = useLineAdder(addLine);
   const updateLine = (idx: number, field: keyof LineItem, value: any) => {
     const newLines = [...lines];
     (newLines[idx] as any)[field] = value;
@@ -453,11 +456,11 @@ export default function PurchaseOrdersPage() {
             <div>
               <div className="flex items-center justify-between mb-3">
                 <Label className="text-xs font-medium">Line Items</Label>
-                <Button variant="outline" size="sm" onClick={addLine} className="h-7 rounded-md text-xs">
+                <Button variant="outline" size="sm" onClick={lineAdder.add} className="h-7 rounded-md text-xs">
                   <Plus className="h-3 w-3 mr-1" /> Add
                 </Button>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-2" {...lineAdder.listProps}>
                 {lines.map((line, idx) => (
                   <div key={idx} {...dragLines.rowProps(idx)} className={cn("border rounded-md p-2 sm:border-0 sm:p-0 sm:py-1", dragLines.rowClass(idx))}>
                     <div className="grid grid-cols-1 sm:grid-cols-[36px_1fr_84px_112px_96px] sm:items-center gap-2">
@@ -492,6 +495,7 @@ export default function PurchaseOrdersPage() {
                   </div>
                 ))}
               </div>
+              <Button variant="outline" size="sm" onClick={lineAdder.add} className="mt-2 h-8 w-full border-dashed text-xs text-muted-foreground"><Plus className="h-3 w-3 mr-1" /> Add Item</Button>
               <div className="flex justify-end mt-3 pt-3 border-t">
                 <span className="text-sm font-semibold">Total: {peso(lines.reduce((s, l) => s + l.quantity * l.unit_cost, 0))}</span>
               </div>
@@ -748,11 +752,11 @@ export default function PurchaseOrdersPage() {
             <div>
               <div className="flex items-center justify-between mb-3">
                 <Label className="text-xs font-medium">Line Items</Label>
-                <Button variant="outline" size="sm" onClick={addEditLine} className="h-7 rounded-md text-xs">
+                <Button variant="outline" size="sm" onClick={editLineAdder.add} className="h-7 rounded-md text-xs">
                   <Plus className="h-3 w-3 mr-1" /> Add
                 </Button>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-2" {...editLineAdder.listProps}>
                 {editLines.map((line, idx) => (
                   <div key={idx} {...dragEditLines.rowProps(idx)} className={cn("border rounded-md p-2 sm:border-0 sm:p-0 sm:py-1", dragEditLines.rowClass(idx))}>
                     <div className="grid grid-cols-1 sm:grid-cols-[36px_1fr_84px_112px_96px] sm:items-center gap-2">
@@ -784,6 +788,7 @@ export default function PurchaseOrdersPage() {
                   </div>
                 ))}
               </div>
+              <Button variant="outline" size="sm" onClick={editLineAdder.add} className="mt-2 h-8 w-full border-dashed text-xs text-muted-foreground"><Plus className="h-3 w-3 mr-1" /> Add Item</Button>
               <div className="flex justify-end mt-3 pt-3 border-t">
                 <span className="text-sm font-semibold">Total: {peso(editLines.reduce((s, l) => s + l.quantity * l.unit_cost, 0))}</span>
               </div>

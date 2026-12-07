@@ -28,6 +28,7 @@ import { priceSourceClass, priceSourceLabel, type PriceSource } from "@/lib/pric
 import { moveItem } from "@/lib/reorder";
 import { useDragReorder } from "@/hooks/use-drag-reorder";
 import { DragHandle } from "@/components/DragHandle";
+import { useLineAdder } from "@/hooks/use-line-adder";
 import { cn } from "@/lib/utils";
 import { CustomerSearchWithCreate } from "@/components/CustomerSearchWithCreate";
 import { toast } from "sonner";
@@ -462,6 +463,7 @@ export default function QuotationsPage() {
 
   const resetForm = () => { setForm({ customer_id: "", quotation_date: todayISO(), notes: "", valid_until: "", sales_agent: "", payment_terms: "", payment_due_date: "", branch_id: "" }); setLines([{ item_id: "", item_name: "", quantity: "", unit_price: "", variation_id: null }]); setEditId(null); setAgentAutoFilled(false); };
   const addLine = () => setLines([...lines, { item_id: "", item_name: "", quantity: "", unit_price: "", variation_id: null }]);
+  const lineAdder = useLineAdder(addLine);
   // A model from a supplier price list goes in as a typed-in line, filling an
   // empty last line rather than leaving a blank one above it.
   const [priceListOpen, setPriceListOpen] = useState(false);
@@ -770,11 +772,11 @@ export default function QuotationsPage() {
                 <Label className="text-xs font-medium">Line Items</Label>
                 <div className="flex gap-1.5">
                   <Button variant="outline" size="sm" onClick={() => setPriceListOpen(true)} className="h-7 rounded-md text-xs"><BookOpen className="h-3 w-3 mr-1" /> From price list</Button>
-                  <Button variant="outline" size="sm" onClick={addLine} className="h-7 rounded-md text-xs"><Plus className="h-3 w-3 mr-1" /> Add</Button>
+                  <Button variant="outline" size="sm" onClick={lineAdder.add} className="h-7 rounded-md text-xs"><Plus className="h-3 w-3 mr-1" /> Add</Button>
                 </div>
                 <PriceListPickerDialog open={priceListOpen} onOpenChange={setPriceListOpen} onPick={addFromPriceList} customerId={form.customer_id || null} />
               </div>
-              <div className="space-y-2">
+              <div className="space-y-2" {...lineAdder.listProps}>
                 {lines.map((line, idx) => {
                   const selectedItem = items.find(i => i.id === line.item_id);
                   return (
@@ -861,6 +863,7 @@ export default function QuotationsPage() {
                   );
                 })}
               </div>
+              <Button variant="outline" size="sm" onClick={lineAdder.add} className="mt-2 h-8 w-full border-dashed text-xs text-muted-foreground"><Plus className="h-3 w-3 mr-1" /> Add Item</Button>
               <div className="flex justify-end mt-3 pt-3 border-t">
                 <span className="text-sm font-semibold">Total: {peso(lines.reduce((s, l) => s + lineTotal(l), 0))}</span>
               </div>

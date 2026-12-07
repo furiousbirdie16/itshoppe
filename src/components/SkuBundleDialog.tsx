@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useLineAdder } from "@/hooks/use-line-adder";
 import { ItemSearch } from "@/components/ItemSearch";
 import { bundleProblems, saveSkuBundle, type SkuBundle, type SkuBundleLine } from "@/lib/sku-bundles";
 import type { Item } from "@/types/database";
@@ -32,6 +33,7 @@ export function SkuBundleDialog({ open, onOpenChange, bundle, initialSku, items,
   const [sku, setSku] = useState("");
   const [lines, setLines] = useState<SkuBundleLine[]>([blankLine(true)]);
   const [saving, setSaving] = useState(false);
+  const lineAdder = useLineAdder(() => setLines((ls) => [...ls, blankLine(false)]));
 
   useEffect(() => {
     if (!open) return;
@@ -80,10 +82,11 @@ export function SkuBundleDialog({ open, onOpenChange, bundle, initialSku, items,
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <Label className="text-xs font-medium">Made of</Label>
-              <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => setLines((ls) => [...ls, blankLine(false)])}>
+              <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={lineAdder.add}>
                 <Plus className="mr-1 h-3 w-3" /> Add item
               </Button>
             </div>
+            <div className="space-y-2" {...lineAdder.listProps}>
             {lines.map((line, i) => (
               <div key={i} className="grid grid-cols-1 gap-2 rounded-md border p-2 sm:grid-cols-[1fr_84px_auto_auto] sm:items-center sm:border-0 sm:p-0">
                 <ItemSearch
@@ -132,6 +135,8 @@ export function SkuBundleDialog({ open, onOpenChange, bundle, initialSku, items,
                 </Button>
               </div>
             ))}
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={lineAdder.add} className="h-8 w-full border-dashed text-xs text-muted-foreground"><Plus className="mr-1 h-3 w-3" /> Add item</Button>
           </div>
 
           <div className="flex justify-end gap-2">

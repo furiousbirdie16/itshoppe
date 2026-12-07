@@ -47,6 +47,7 @@ import { BranchScope } from "@/components/BranchScope";
 import { moveItem } from "@/lib/reorder";
 import { useDragReorder } from "@/hooks/use-drag-reorder";
 import { DragHandle } from "@/components/DragHandle";
+import { useLineAdder } from "@/hooks/use-line-adder";
 import { InvoiceSerialsPanel } from "@/components/InvoiceSerialsPanel";
 import { PaymentVarianceNote } from "@/components/PaymentVarianceNote";
 import { PaymentVarianceChip } from "@/components/PaymentVarianceChip";
@@ -867,6 +868,7 @@ export default function InvoicesPage() {
   const resetForm = () => { originalResellerId.current = null; setForm({ customer_id: "", invoice_date: today(), notes: "", due_date: "", sales_agent: "", payment_terms: "", branch_id: "", reseller_id: null }); setLines([{ item_id: "", item_name: "", quantity: "", unit_price: "", variation_id: null }]); setEditId(null); setAgentAutoFilled(false); };
   const handleClose = () => { setCreateOpen(false); setEditId(null); resetForm(); };
   const addLine = () => setLines([...lines, { item_id: "", item_name: "", quantity: "", unit_price: "", variation_id: null }]);
+  const lineAdder = useLineAdder(addLine);
   const updateLine = (idx: number, field: string, value: any) => {
     const newLines = [...lines];
     (newLines[idx] as any)[field] = value;
@@ -1323,9 +1325,9 @@ export default function InvoicesPage() {
             <div>
               <div className="flex items-center justify-between mb-3">
                 <Label className="text-xs font-medium">Line Items</Label>
-                <Button variant="outline" size="sm" onClick={addLine} className="h-7 rounded-md text-xs"><Plus className="h-3 w-3 mr-1" /> Add</Button>
+                <Button variant="outline" size="sm" onClick={lineAdder.add} className="h-7 rounded-md text-xs"><Plus className="h-3 w-3 mr-1" /> Add</Button>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-2" {...lineAdder.listProps}>
                 {lines.map((line, idx) => {
                   const selectedItem = items.find(i => i.id === line.item_id);
                   return (
@@ -1425,6 +1427,7 @@ export default function InvoicesPage() {
                   );
                 })}
               </div>
+              <Button variant="outline" size="sm" onClick={lineAdder.add} className="mt-2 h-8 w-full border-dashed text-xs text-muted-foreground"><Plus className="h-3 w-3 mr-1" /> Add Item</Button>
               <div className="flex justify-end mt-3 pt-3 border-t">
                 <span className="text-sm font-semibold">Total: {peso(lines.reduce((s, l) => s + Number(l.quantity || 0) * (Number(l.unit_price) || 0), 0))}</span>
               </div>
