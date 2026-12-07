@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DateField } from "@/components/DateField";
 import { CategorySelect } from "@/components/CategorySelect";
+import { cn } from "@/lib/utils";
 import { peso } from "@/lib/currency";
 import { BASE_CURRENCY, isForeign } from "@/lib/fx";
 import type { CashAccount, CashAccountType, CashTransaction } from "@/types/database";
@@ -100,13 +101,30 @@ function TransactionForm({ editing, initial, accounts, accountById, pending, onS
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <Label className="text-xs font-medium">Type *</Label>
-            <Select value={form.direction} onValueChange={(v) => setForm((f) => ({ ...f, direction: v as "in" | "out" }))}>
-              <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="in">Inflow (money in)</SelectItem>
-                <SelectItem value="out">Outflow (money out)</SelectItem>
-              </SelectContent>
-            </Select>
+            {/* Two buttons, one tap: a menu took two for a choice of two. */}
+            <div role="radiogroup" aria-label="Type" className="grid h-9 grid-cols-2 gap-1 rounded-md border bg-muted/40 p-0.5">
+              {([
+                { v: "in", label: "In", on: "bg-success text-success-foreground" },
+                { v: "out", label: "Out", on: "bg-destructive text-destructive-foreground" },
+              ] as const).map((o) => {
+                const active = form.direction === o.v;
+                return (
+                  <button
+                    key={o.v}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setForm((f) => ({ ...f, direction: o.v }))}
+                    className={cn(
+                      "rounded text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                      active ? cn(o.on, "shadow-sm") : "text-muted-foreground hover:bg-background hover:text-foreground",
+                    )}
+                  >
+                    {o.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-medium">
