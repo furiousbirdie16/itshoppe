@@ -169,13 +169,18 @@ export function itemDemand(p: {
     usedDays += 1;
   }
 
-  // Weighted across the three months, skipping a month with under 5 usable days.
+  // Weighted across the three months, skipping a month with under 5 usable
+  // days. A month also counts only as much as it had stock: a month in stock
+  // for 8 of its 30 days gets 8/30 of its weight. Otherwise a few days of a
+  // rush (often people clearing the last pieces) read as the pace for the
+  // whole month and, since the latest month counts most, doubled the order.
   let weighted = 0;
   let weightSum = 0;
   windows.forEach((w, i) => {
     if (w.days < 5) return;
-    weighted += (w.units / w.days) * WEIGHTS[i];
-    weightSum += WEIGHTS[i];
+    const weight = WEIGHTS[i] * Math.min(1, w.days / 30);
+    weighted += (w.units / w.days) * weight;
+    weightSum += weight;
   });
   let rate = weightSum > 0 ? weighted / weightSum : usedDays > 0 ? usedUnits / usedDays : 0;
 

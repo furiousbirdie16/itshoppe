@@ -1299,7 +1299,7 @@ function ItemDetails({
             </Detail>
           ))}
           <p className="pt-1 text-[11px] text-muted-foreground">
-            Recent weeks count most. Days too low on stock to fill a usual order, and one-off big orders, are left out. Cuts count as their share of a {unit}.
+            Recent weeks count most, but a month counts less the fewer days it had stock. Days too low on stock to fill a usual order, and one-off big orders, are left out. Cuts count as their share of a {unit}.
           </p>
         </div>
 

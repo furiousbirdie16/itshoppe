@@ -133,6 +133,16 @@ describe("itemDemand", () => {
     expect(planReorder({ stock: 0, onOrder: 0, rate: d.rate, leadDays: 10, coverDays: 30 }).group).toBe("now");
   });
 
+  it("does not let a few in-stock days of a rush set the pace (Cable Gland PG19)", () => {
+    // 4 a day for two months, then in stock only 8 days last month selling 20
+    // a day before running out. The old weighting read that as 12 a day.
+    const sales = [...daily(4, 31, 90), ...daily(20, 23, 30, "r")];
+    const d = itemDemand({ ...base, sales, stockNow: 0 });
+    expect(d.shortDays).toBe(22);
+    expect(d.rate).toBeGreaterThan(5);
+    expect(d.rate).toBeLessThan(8);
+  });
+
   it("counts receipts and corrections when rebuilding stock", () => {
     // Out of stock until a delivery of 60 ten days ago; 3 a day since.
     const d = itemDemand({ ...base, sales: daily(3, 1, 10), stockNow: 30, receipts: [{ daysAgo: 10, units: 60 }] });
