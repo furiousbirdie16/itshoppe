@@ -40,8 +40,11 @@ export function mpFrom(text: string): string | undefined {
   if (best >= 600_000) return `${Math.round(best / 1_000_000)}MP`;
   const mp = t.match(/(\d+(?:\.\d+)?)\s*-?\s*(?:mp\b|megapixel|mega pixel)/);
   if (mp) return `${Math.round(Number(mp[1]))}MP`;
+  // Dahua recorders: "5M-N" is 5MP lite, "1080N" 2MP lite.
+  const lite = t.match(/\b(\d+)\s*m-n\b/);
+  if (lite) return `${Number(lite[1])}MP`;
   if (/\b4\s*k\b|2160p/.test(t)) return "8MP";
-  if (/1080p/.test(t)) return "2MP";
+  if (/1080[pn]/.test(t)) return "2MP";
   if (/720p/.test(t)) return "1MP";
   // Hikvision's own shorthand at the start of a description: "2M BSI CMOS".
   // Only camera sizes: "20m" / "30m" are IR distances.
@@ -134,6 +137,25 @@ function hikvisionIpShape(model: string): string | undefined {
   return { "0": "Bullet", "1": "Dome", "3": "Turret", "4": "Cube", "5": "Dome", "7": "Dome" }[m[1]];
 }
 
+/**
+ * Dahua cameras: HFW is a bullet, HDW an eyeball (Dahua's sheets call its
+ * housing "Dome", but it's the turret shape), HDBW a dome; Cooper models
+ * say it in one letter (HAC-B1A51 bullet, D dome, T turret); SD is a PTZ.
+ */
+function dahuaShape(model: string): string | undefined {
+  const m = model.toUpperCase();
+  if (!/^DHI?-/.test(m)) return undefined;
+  if (/^DHI?-SD\d/.test(m)) return "PTZ";
+  if (/^DHI?-(?:HAC|IPC)-W?PTS?\d/.test(m)) return "Pan & tilt";
+  const code = m.match(/^DHI?-(?:HAC|IPC)-([A-Z]+)/)?.[1] ?? "";
+  if (/^HFW/.test(code)) return "Bullet";
+  if (/^HDBW/.test(code)) return "Dome";
+  if (/^HDW/.test(code)) return "Turret";
+  const cooper = code.match(/^([BDT])\d?$/) ?? m.match(/^DHI?-HAC-([BDT])\d/);
+  if (cooper) return { B: "Bullet", D: "Dome", T: "Turret" }[cooper[1] as "B" | "D" | "T"];
+  return undefined;
+}
+
 /** Recorder channels from the model number (DS-7208…, HWN-2104…) or the description. */
 export function channelsFrom(model: string, description: string, isRecorder: boolean): string | undefined {
   const m = model.toUpperCase();
@@ -142,6 +164,9 @@ export function channelsFrom(model: string, description: string, isRecorder: boo
   // HWN-2104MH, HWD-6108…: the last two of the four digits.
   const hw = m.match(/^HW[ND]-\d{2}(\d{2})/);
   if (hw) return `${Number(hw[1])}ch`;
+  // Dahua: DH-XVR1B08-I and DH-XVR5108HS are 8-channel, DHI-NVR2104HS 4-channel.
+  const dh = m.match(/^DHI?-(?:XVR|NVR)\d[A-Z0-9](\d{2})/);
+  if (dh) return `${Number(dh[1])}ch`;
   if (!isRecorder) return undefined;
   const d = description.match(/(\d+)\s*-?\s*(?:ch\b|channels?)/i);
   return d ? `${Number(d[1])}ch` : undefined;
@@ -161,7 +186,7 @@ export function extractSpecs(input: {
   const all = `${Object.values(f).join(" ")} ${desc}`;
   const cat = input.category.toLowerCase();
   const model = input.model.toUpperCase();
-  const isRecorder = /\b[dn]vr\b/.test(cat) || /^I?DS-(?:7[1-9]|9[0-9])\d{2}[HN]|^HW[ND]-/.test(model);
+  const isRecorder = /\b[dnx]vr\b/.test(cat) || /^I?DS-(?:7[1-9]|9[0-9])\d{2}[HN]|^HW[ND]-|^DHI?-[XN]VR/.test(model);
   const isSwitch = /^DS-3[ET]\d/.test(model) || /switch/.test(cat);
   const isKit = /\bkit\b/.test(cat) || /\bkit\b/i.test(input.model);
   // A camera by its sheet, its model number or the start of its description
@@ -172,14 +197,15 @@ export function extractSpecs(input: {
     !isRecorder &&
     !isSwitch &&
     !isKit &&
-    (/^DS-2C[DEV]|^(?:E-)?HW[IT]|^IPC-|^VIGI C|^INSIGHT|^TAPO C\d/.test(model) ||
+    (/^DS-2C[DEV]|^(?:E-)?HW[IT]|^IPC-|^DHI?-(?:HAC-|IPC-|SD\d)|^VIGI C|^INSIGHT|^TAPO C\d/.test(model) ||
       /camera|cctv|\bipc\b|colorvu|easyip|eco - value|two-way audio|hiwatch|turret|bullet|dome|fisheye|ptz/.test(head));
 
   const specs: Specs = {};
   // Kits carry it in the model: "TVI-4CH2D2B-2MP-Eco".
   if (isCamera || isRecorder || isKit) specs.mp = (f.mp && mpFrom(f.mp)) || mpFrom(desc) || mpFrom(input.model.replace(/[-_]/g, " "));
   if (isCamera) {
-    specs.shape = (f.shape && shapeFrom(f.shape)) || shapeFrom(desc) || shapeFrom(group) || hiwatchShape(model) || hikvisionIpShape(model);
+    // Dahua's model code first: its description says "Dome" for an eyeball's housing.
+    specs.shape = (f.shape && shapeFrom(f.shape)) || dahuaShape(model) || shapeFrom(desc) || shapeFrom(group) || hiwatchShape(model) || hikvisionIpShape(model);
     specs.place =
       (f.place && placeFrom(f.place)) ||
       placeFrom(desc) ||

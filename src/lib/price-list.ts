@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { extractSpecs, SPEC_HEADERS, type Specs } from "@/lib/price-specs";
+import { extractSpecs, lensFrom, SPEC_HEADERS, type Specs } from "@/lib/price-specs";
 
 /**
  * Supplier price lists, kept apart from inventory.
@@ -95,6 +95,9 @@ export function parsePriceCell(v: Cell): number | null {
 // ("Order Model" DS-2CD1047G2-LUF over "Basic Model" DS-2CD1047G2).
 const MODEL_HEADERS: RegExp[] = [
   /^orders? (model|module)$/,
+  // Dahua: the model you order is the "External Model" (an "Internal Model"
+  // sits beside it), and the fire alarm sheet's is the "Label Model".
+  /^(external|label) model$/,
   /^(product )?model( name)?s?$/,
   /^models? for spec/,
   /^basic model$/,
@@ -106,9 +109,14 @@ const PRICE_HEADER = /sdp|dealer price/;
 // MSRP is not kept; the column is found only so it never ends up in a
 // description.
 const MSRP_HEADER = /msrp/;
-const DESC_HEADER = /desc/;
-const NOISE_HEADER = /remark|note|status|picture|image|appearance|sap|bom|certific|firmware|^no\.?$/;
-const KEYWORD_HEADER = /form factor|resolution|indoor|outdoor|^type$|features?|lens|offering level/;
+// Dahua's fire alarm sheet spells it "Discription".
+const DESC_HEADER = /desc|discription/;
+const NOISE_HEADER =
+  /remark|note|status|availability|picture|image|appearance|sap|bom|certific|firmware|^no\.?$|internal model|part ?(no|number)|^pn$|crm code|replacement|sales type/;
+const KEYWORD_HEADER = /form factor|resolution|indoor|outdoor|^type$|features?|lens|offering level|^series$/;
+// Dahua's "Product Status": "Stop" or "EOL" means it's no longer made.
+const STATUS_HEADER = /status|availability/;
+const ENDED_STATUS = /\b(stop|stopped|eol|discontinued|phase[ -]?out)\b/i;
 const WARRANTY_HEADER = /^warranty/;
 const COMMENT_HEADER = /^comments?$/;
 const PACKING_HEADER = /quantity\s*\/\s*carton|per carton|packing|pcs\s*\/\s*ctn/;
@@ -129,6 +137,8 @@ interface Columns {
   packing: number;
   /** Columns holding a spec ("Form Factor" → shape). */
   specFields: { key: string; index: number }[];
+  /** "Product Status" (Normal / Stop). */
+  status: number;
 }
 
 /** Column positions if this row is a heading row, else null. */
@@ -166,6 +176,7 @@ function readHeader(row: Cell[]): Columns | null {
   const comment = h.findIndex((s) => isHead(s) && COMMENT_HEADER.test(s));
   const packing = h.findIndex((s) => isHead(s) && PACKING_HEADER.test(s));
   const msrp = h.findIndex((s) => isHead(s) && MSRP_HEADER.test(s));
+  const status = h.findIndex((s) => isHead(s) && STATUS_HEADER.test(s));
   const desc: number[] = [];
   h.forEach((s, i) => {
     if (isHead(s) && DESC_HEADER.test(s)) desc.push(i);
@@ -188,7 +199,7 @@ function readHeader(row: Cell[]): Columns | null {
       if (isHead(s) && sh.header.test(s) && i !== model && !desc.includes(i)) specFields.push({ key: sh.key, index: i });
     });
   }
-  return { model, sdp, msrp, desc, noise, keywords, prices: multi ? prices : [], warranty, comment, packing, specFields };
+  return { model, sdp, msrp, desc, noise, keywords, prices: multi ? prices : [], warranty, comment, packing, specFields, status };
 }
 
 /** Copy each merged cell's value into every cell it covers. */
@@ -248,6 +259,9 @@ export function parsePriceListSheet(ws: XLSX.WorkSheet, sheetName: string): Pars
   // One-price sheets put group rows above models too ("ColorVu Lite+MD2.0
   // 10 series bullet"): the shape is often only written there.
   let group = "";
+  // Dahua puts a model's other lens on the next row with the model left
+  // blank ("DH-HAC-HFW1249XN-A-PRO 2.8mm", then "3.6mm" below it).
+  let last: { row: ParsedPriceRow; model: string; lenses: string[] } | null = null;
 
   for (const row of rows) {
     // Headings can come again halfway down a sheet with different columns.
@@ -255,6 +269,7 @@ export function parsePriceListSheet(ws: XLSX.WorkSheet, sheetName: string): Pars
     if (head) {
       cols = head;
       group = "";
+      last = null;
       continue;
     }
     if (!cols) continue;
@@ -276,8 +291,33 @@ export function parsePriceListSheet(ws: XLSX.WorkSheet, sheetName: string): Pars
       }
       continue;
     }
+    const lensCol = cols.specFields.find((f) => f.key === "lens");
+    const rowLens = lensCol ? clean(row[lensCol.index]) : "";
+    // The model cell is often merged down over both rows, so the second row
+    // can carry the same model too.
+    const lensRowLens = rowLens ? lensFrom(rowLens) ?? rowLens : "";
+    if (!multi && last && lensRowLens && (!model || (model === last.model && !last.lenses.includes(lensRowLens)))) {
+      const lens = lensRowLens;
+      const price = sdp ?? last.row.sdp;
+      if (price === last.row.sdp) {
+        // Same price: one product that comes in either lens.
+        if (!last.lenses.includes(lens)) last.lenses.push(lens);
+        last.row.specs = { ...last.row.specs, lens: last.lenses.join(" / ") };
+        last.row.keywords = [...new Set([...last.row.keywords.split(" · "), rowLens].filter(Boolean))].join(" · ");
+      } else {
+        // A different price: its own product, named by its lens.
+        const variant = `${last.model} (${lens})`;
+        const key = `${variant.toLowerCase()}|${price}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push({ ...last.row, model: variant, sdp: price, specs: { ...last.row.specs, lens } });
+        }
+      }
+      continue;
+    }
     // Group labels ("DF3T", "Pro Series: …") have no price and drop out here.
     if (!model || (sdp == null && !noStock)) {
+      last = null;
       // Merged across the row, a group label fills every cell with itself.
       const label = [...new Set(row.map(clean).filter(Boolean))];
       if (label.length === 1 && label[0].length <= 80) group = label[0];
@@ -315,8 +355,12 @@ export function parsePriceListSheet(ws: XLSX.WorkSheet, sheetName: string): Pars
     const specs = extractSpecs({ model, category, description, fields, group: multi ? sub || section : group });
     const packing = cols.packing >= 0 ? clean(row[cols.packing]) : "";
     if (packing) specs.packing = packing;
+    const ended = cols.status >= 0 && ENDED_STATUS.test(clean(row[cols.status]));
     if (!multi) {
-      out.push({ model, description, category, sdp, keywords, specs });
+      const r: ParsedPriceRow = { model, description, category, sdp, keywords, specs };
+      if (ended) r.tags = ["eol"];
+      out.push(r);
+      last = { row: r, model, lenses: specs.lens ? [specs.lens] : [] };
       continue;
     }
     const prices: Partial<Record<PriceKey, number>> = {};
@@ -326,7 +370,7 @@ export function parsePriceListSheet(ws: XLSX.WorkSheet, sheetName: string): Pars
     }
     const comment = cols.comment >= 0 ? clean(row[cols.comment]) : "";
     const tags: PriceTag[] = [];
-    if (/\beol\b/i.test(comment)) tags.push("eol");
+    if (/\beol\b/i.test(comment) || ended) tags.push("eol");
     if (/↑|increase/i.test(comment)) tags.push("price_up");
     if (noStock) tags.push("no_stock");
     const warranty = cols.warranty >= 0 ? clean(row[cols.warranty]) : "";

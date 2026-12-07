@@ -64,6 +64,14 @@ export function modelTags(model: string, category = ""): string[] {
   if (/^HWD-/.test(m)) tags.push("dvr", "analog", "recorder", "hiwatch");
   const hw = m.match(/^HW[ND]-\d{2}(\d{2})/);
   if (hw) tags.push(`${Number(hw[1])}ch`);
+  // Dahua: HAC is an analog (HDCVI) camera, IPC an IP one, XVR its DVR,
+  // NVR its NVR; the two digits before the suffix are the channels.
+  if (/^DHI?-HAC-/.test(m)) tags.push("analog", "hdcvi", "camera");
+  else if (/^DHI?-IPC-/.test(m)) tags.push("ip", "network", "camera");
+  else if (/^DHI?-SD/.test(m)) tags.push("ptz", "camera", /-HC\b/.test(m) || /hdcvi/.test(cat) ? "analog" : "ip");
+  else if (/^DHI?-KIT-CVI/.test(m)) tags.push("kit", "analog", "hdcvi", "camera");
+  const dh = m.match(/^DHI?-([XN])VR\d[A-Z0-9](\d{2})/);
+  if (dh) tags.push(...(dh[1] === "X" ? ["dvr", "xvr", "analog", "recorder"] : ["nvr", "ip", "recorder"]), `${Number(dh[2])}ch`);
   // Kits are cameras with a recorder, sold as one.
   if (/\bkit\b/.test(cat)) tags.push("kit", "camera");
 

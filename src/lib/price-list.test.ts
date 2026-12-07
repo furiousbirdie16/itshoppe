@@ -305,3 +305,59 @@ describe("your office list (Product · SRP · BOTTOM · DP)", () => {
     expect(visiblePriceKeys(["vip", "dealer", "bottom", "srp"], false)).toEqual(["bottom", "srp"]);
   });
 });
+
+describe("Dahua's layout", () => {
+  const head = ["Series", "Image", "External Model", "Resolution", "Lens", "IPxx Range", "Description", "Part Number", "Product Status", "SDP(PHP)", "MSRP(PHP)"];
+  const wb = book(
+    {
+      "Cooper Series": [
+        head,
+        ["HAC Cooper 5MP Fixed Lens"],
+        ["Cooper Series", "", "DH-HAC-B1A51N-U", "5MP", "2.8mm", "IP67", "5MP bullet", "1.0.01.12.27492", "Normal", 1065, 2130],
+        // The other lens, with the model left blank: the same product.
+        ["", "", "", "5MP", "3.6mm", "IP67", "", "1.0.01.12.27496", "Normal", 1065, 2130],
+        ["Cooper Series", "", "DH-HAC-T1A51N-U", "5MP", "2.8mm", "IP67", "5MP turret", "1.0.01.12.27541", "Stop", 989, 1978],
+        // A dearer lens is its own product.
+        ["", "", "", "5MP", "6mm", "IP67", "", "1.0.01.12.27542", "Stop", 1099, 2198],
+      ],
+      "Fire Alarm System": [
+        ["Product Name", "Picture", "Label Model", "Internal Model", "PN", "SDP", "SRP", "Availability", "Discription"],
+        ["Conventional Fire Alarm Control Panel - 4 zones", "", "DHI-HY-C102-4", "DHI-HY-C102-4", "1.0.01.36.15982", 7010, 14020, "Normal", "> Zone Number: 4"],
+      ],
+    },
+    // A model cell merged down over its second lens row.
+    { "Cooper Series": [] },
+  );
+  const list = parsePriceListWorkbook(wb);
+  const byModel = (m: string) => list.rows.find((r) => r.model === m);
+
+  it("reads the External Model and the SDP, and leaves MSRP and SRP out", () => {
+    expect(byModel("DH-HAC-B1A51N-U")?.sdp).toBe(1065);
+    expect(list.priceColumns).toEqual([]);
+  });
+  it("folds a same-price lens row into its model", () => {
+    expect(byModel("DH-HAC-B1A51N-U")?.specs?.lens).toBe("2.8mm / 3.6mm");
+    expect(list.rows.filter((r) => r.model.startsWith("DH-HAC-B1A51N-U"))).toHaveLength(1);
+  });
+  it("keeps a lens with its own price as its own product", () => {
+    expect(byModel("DH-HAC-T1A51N-U (6mm)")?.sdp).toBe(1099);
+  });
+  it("tags a stopped product EOL", () => {
+    expect(byModel("DH-HAC-T1A51N-U")?.tags).toEqual(["eol"]);
+    expect(byModel("DH-HAC-B1A51N-U")?.tags).toBeUndefined();
+  });
+  it("takes the fire alarm sheet's Label Model and its misspelt description", () => {
+    const fire = byModel("DHI-HY-C102-4");
+    expect(fire?.sdp).toBe(7010);
+    expect(fire?.description).toBe("> Zone Number: 4");
+  });
+  it("folds a lens row whose model cell is merged down", () => {
+    const merged = book(
+      { S: [head, ["Lite", "", "DH-HAC-HFW1249XN-A-PRO", "2MP", "2.8mm", "IP67", "Full color", "", "Normal", 2009, 4018], ["", "", "", "2MP", "3.6mm", "IP67", "", "", "Normal", 2009, 4018]] },
+      { S: [{ s: { r: 1, c: 2 }, e: { r: 2, c: 2 } }] },
+    );
+    const rows = parsePriceListWorkbook(merged).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].specs?.lens).toBe("2.8mm / 3.6mm");
+  });
+});

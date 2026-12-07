@@ -98,6 +98,9 @@ export default function PriceListsPage() {
 // Upload
 // ---------------------------------------------------------------------------
 
+/** Suppliers a file may be named for before you have a list from them. */
+const KNOWN_SUPPLIERS = ["Hikvision", "HiLook", "HiWatch", "Dahua", "Imou", "Ezviz", "Uniview", "TP-Link", "Tapo", "Ruijie", "Reyee", "Ubiquiti", "Tenda", "Mercusys", "D-Link", "Cudy", "Grandstream", "Yeastar", "ZKTeco"];
+
 function UploadDialog({ open, onOpenChange, onSaved }: { open: boolean; onOpenChange: (o: boolean) => void; onSaved: (unsorted: number) => void }) {
   const qc = useQueryClient();
   const { lists, types } = usePriceListData();
@@ -114,7 +117,9 @@ function UploadDialog({ open, onOpenChange, onSaved }: { open: boolean; onOpenCh
 
   useEffect(() => {
     if (!open) return;
-    setBrand(brands[0] ?? "Hikvision");
+    // Empty until the file names it or you type it: a default brand would
+    // let "Replace" retire the wrong supplier's list.
+    setBrand("");
     setName("");
     setFileName("");
     setParsed(null);
@@ -161,8 +166,13 @@ function UploadDialog({ open, onOpenChange, onSaved }: { open: boolean; onOpenCh
       // A file named for a brand you already have ("SEPT 21-HIKVISION PL",
       // "TP-Link Pricelist") sets the brand, so a Hikvision file can't
       // replace the TP-Link list because the box still said TP-Link.
+      // A supplier you don't have yet ("…Dahua NEW Pricelist…") is named by
+      // the file too; a file naming no brand leaves the box empty for you to
+      // fill in.
       const bare = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
-      const named = brands.find((b) => bare(b) && bare(file.name).includes(bare(b)));
+      const named =
+        brands.find((b) => bare(b) && bare(file.name).includes(bare(b))) ??
+        KNOWN_SUPPLIERS.find((b) => bare(file.name).includes(bare(b)));
       if (named) setBrand(named);
       if (!name) setName(file.name.replace(/\.xlsx?$/i, "").trim());
     } catch (e) {

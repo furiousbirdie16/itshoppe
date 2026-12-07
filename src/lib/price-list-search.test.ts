@@ -149,3 +149,17 @@ describe("keepRightKind", () => {
     expect(keepRightKind(rows, parseSearchQuery("smart lighting"))).toHaveLength(3);
   });
 });
+
+describe("Dahua", () => {
+  it("finds a Dahua XVR as a DVR, and its channels", () => {
+    expect(matches("8ch dvr", "DH-XVR1B08-I/T", "WizSense XVR", "8-channel two-way talk over coaxial cable")).toBe(true);
+    expect(matches("4ch nvr", "DHI-NVR2104HS-P-S3", "NVR Series", "Dahua 4CH NVR")).toBe(true);
+    expect(matches("8ch dvr", "DHI-NVR2108HS-P-S3", "NVR Series", "Dahua 8CH NVR")).toBe(false);
+  });
+  it("tells analog (HAC) from IP (IPC)", () => {
+    expect(matches("analog camera", "DH-HAC-HFW1200CMN", "1 Series", "Max 30fps@2MP")).toBe(true);
+    expect(matches("ip camera", "DH-HAC-HFW1200CMN", "1 Series", "Max 30fps@2MP")).toBe(false);
+    expect(matches("ip cam", "DH-IPC-HFW1230DT-STW", "2 Series", "2MP")).toBe(true);
+    expect(modelTags("DH-SD59232DBN-HC")).toContain("analog");
+  });
+});

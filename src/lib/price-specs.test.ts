@@ -61,3 +61,22 @@ describe("extractSpecs", () => {
     expect(extractSpecs({ model: "DS-3E1510P-EI", category: "Smart CCTV Networking", description: "8 10/100M RJ45 PoE ports" }).mp).toBeUndefined();
   });
 });
+
+describe("Dahua models", () => {
+  const cam = (model: string, description = "") => extractSpecs({ model, category: "1 Series", description, fields: { mp: "2MP" } });
+  it("reads the shape from the model code", () => {
+    expect(cam("DH-HAC-HFW1200CMN").shape).toBe("Bullet");
+    // Dahua writes "Dome (metal + plastic)" for an eyeball's housing.
+    expect(cam("DH-HAC-HDW1249XN-A-PRO", "Dome (metal + plastic)").shape).toBe("Turret");
+    expect(cam("DH-IPC-HDBW1230E-S5").shape).toBe("Dome");
+    expect(cam("DH-HAC-D1A51N-U").shape).toBe("Dome");
+    expect(cam("DH-SD59232DBN-HC").shape).toBe("PTZ");
+    expect(cam("DH-IPC-PT2449B1-4GB20/M0508").shape).toBe("Pan & tilt");
+  });
+  it("reads a recorder's channels and its lite resolutions", () => {
+    const xvr = extractSpecs({ model: "DH-XVR1B08H-I/T", category: "WizSense XVR", description: "", fields: { mp: "5M-N@12fps/1080p@15fps" } });
+    expect(xvr).toMatchObject({ channels: "8ch", mp: "5MP" });
+    expect(extractSpecs({ model: "DHI-NVR2104HS-P-S3", category: "NVR Series", description: "" }).channels).toBe("4ch");
+    expect(mpFrom("1080N/720p@30fps")).toBe("2MP");
+  });
+});
