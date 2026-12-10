@@ -523,7 +523,7 @@ export default function PendingPaymentsPage() {
                     ? <span className="tabular-nums text-xs font-semibold">{docNo(r.invoice_number)}</span>
                     : r.description || "—"
                 }
-                subtitle={r.customers?.name || "—"}
+                subtitle={(isInvoice ? r.customers?.name : manualName(r)) || "—"}
                 amount={peso(Number(isInvoice ? r.total_amount : r.amount))}
                 badge={<StatusBadge status={r.status} context="invoice" />}
                 meta={
@@ -618,7 +618,7 @@ export default function PendingPaymentsPage() {
               return (
                 <TableRow key={`man-${m.id}`} className={overdue ? "bg-destructive/5 hover:bg-destructive/10" : "hover:bg-muted/30"}>
                   <TableCell className="text-sm">{m.description || "—"}</TableCell>
-                  <TableCell className="text-sm">{m.customers?.name || "—"}</TableCell>
+                  <TableCell className="text-sm">{manualName(m) || "—"}</TableCell>
                   <TableCell className="text-sm text-muted-foreground">{(m.created_at || "").split("T")[0]}</TableCell>
                   <TableCell className="text-sm">
                     {m.due_date ? (
@@ -656,9 +656,9 @@ export default function PendingPaymentsPage() {
           {payTarget && (
             <div className="space-y-4">
               <div className="rounded-lg border bg-muted/30 px-3 py-2 text-sm">
-                <p className="font-medium">{payTarget.customers?.name || payTarget.description || "Pending payment"}</p>
+                <p className="font-medium">{manualName(payTarget) || payTarget.description || "Pending payment"}</p>
                 <p className="text-xs text-muted-foreground">
-                  {payTarget.description && payTarget.customers?.name ? `${payTarget.description} · ` : ""}
+                  {payTarget.description && manualName(payTarget) ? `${payTarget.description} · ` : ""}
                   {peso(Number(payTarget.amount || 0))}
                 </p>
               </div>
