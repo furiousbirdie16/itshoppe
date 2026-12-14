@@ -251,9 +251,9 @@ function QuickAdd({ onDone }: { onDone: () => void }) {
       {/* Details */}
       <div className="divide-y rounded-md border">
         <div className="flex items-center gap-3 px-3">
-          <span className="w-20 shrink-0 text-sm text-muted-foreground">{direction === "out" ? "Paid to" : "From"}</span>
+          <span className="w-20 shrink-0 text-sm text-muted-foreground">{direction === "out" ? "For" : "From"}</span>
           <input
-            list="quick-add-payees" value={payee} onChange={(e) => setPayee(e.target.value)} placeholder="Ace Hardware"
+            list="quick-add-payees" value={payee} onChange={(e) => setPayee(e.target.value)} placeholder={direction === "out" ? "e.g. Shop rent, packaging" : "e.g. Shopee payout"}
             className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/50"
           />
           <datalist id="quick-add-payees">{payeeOptions.map((p) => <option key={p} value={p} />)}</datalist>
