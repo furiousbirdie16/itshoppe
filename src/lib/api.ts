@@ -2796,6 +2796,20 @@ export const getCashTransactions = async (accountIds?: string[]): Promise<CashTr
 };
 
 /**
+ * The last few months of entries, a handful of columns each: enough for Quick
+ * Add to offer the payees typed most often and to list today's entries,
+ * without loading the whole ledger onto a phone.
+ */
+export const getRecentCashEntries = async (since: string) =>
+  fetchAllRows<Pick<CashTransaction, "id" | "account_id" | "txn_date" | "direction" | "amount" | "payee" | "category" | "transfer_group_id" | "source_invoice_id" | "created_at">>(() =>
+    from("cash_transactions")
+      .select("id, account_id, txn_date, direction, amount, payee, category, transfer_group_id, source_invoice_id, created_at")
+      .gte("txn_date", since)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false }),
+  );
+
+/**
  * Sends a Telegram notification without blocking the caller.
  *
  * Deliberately not awaited: waiting on an edge-function cold start plus a round

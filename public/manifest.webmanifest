@@ -8,6 +8,9 @@
   "orientation": "portrait-primary",
   "background_color": "#fafafa",
   "theme_color": "#284de2",
+  "shortcuts": [
+    { "name": "Quick Add", "short_name": "Quick Add", "url": "/bank?quick-add", "icons": [{ "src": "/images/icon-192.png", "sizes": "192x192" }] }
+  ],
   "icons": [
     { "src": "/images/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/images/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

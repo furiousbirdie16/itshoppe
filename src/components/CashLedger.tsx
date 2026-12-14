@@ -17,7 +17,7 @@ import { matchesTransactionSearch } from "@/lib/txn-search";
 import { FxRateHistoryDialog } from "@/components/FxRateHistoryDialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StatCard } from "@/components/StatCard";
-import { Plus, Pencil, Trash2, Search, ArrowLeftRight, TrendingUp, TrendingDown, Wallet, Landmark, ExternalLink, ListChecks, X, Upload } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, ArrowLeftRight, TrendingUp, TrendingDown, Wallet, Landmark, ExternalLink, ListChecks, X, Upload, Coins } from "lucide-react";
 import { BulkEditTransactionsDialog, CashBulkUploadDialog } from "@/components/CashLedgerBulk";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -34,6 +34,7 @@ import { useSort } from "@/hooks/use-sort";
 import ExportButton from "@/components/ExportButton";
 import { SortableHeader } from "@/components/SortableHeader";
 import { TransactionDialog, TransferDialog, AccountDialog, type AccountAdjustment } from "@/components/CashLedgerDialogs";
+import { FxCashInDialog } from "@/components/FxCashIn";
 import {
   emptyTxnForm, txnFormFrom, emptyAccountForm, accountFormFrom, BALANCE_ADJUSTMENT, type TxnForm, type AccountForm,
 } from "@/lib/cash-ledger-forms";
@@ -109,6 +110,7 @@ export function CashLedger({ accountType, alsoShow, title, description, showAcco
   const canDelete = role === "admin";
   const [open, setOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
+  const [fxOpen, setFxOpen] = useState(false);
   const [editing, setEditing] = useState<CashTransaction | null>(null);
   const [formInitial, setFormInitial] = useState<TxnForm>(() => emptyTxnForm());
   const [search, setSearch] = useState("");
@@ -749,6 +751,11 @@ export function CashLedger({ accountType, alsoShow, title, description, showAcco
               <ArrowLeftRight className="h-4 w-4 mr-1.5" /> Transfer
             </Button>
           )}
+          {showAccountFilter && accounts.some(isForeign) && (
+            <Button variant="outline" onClick={() => setFxOpen(true)} className="rounded-lg h-9 px-4 text-sm font-medium">
+              <Coins className="h-4 w-4 mr-1.5" /> Buy RMB
+            </Button>
+          )}
           <Button variant="outline" onClick={() => setUploadOpen(true)} className="rounded-lg h-9 px-4 text-sm font-medium">
             <Upload className="h-4 w-4 mr-1.5" /> Upload
           </Button>
@@ -910,6 +917,8 @@ export function CashLedger({ accountType, alsoShow, title, description, showAcco
         pending={accountMut.isPending}
         onSubmit={handleAccountSubmit}
       />
+
+      <FxCashInDialog open={fxOpen} onOpenChange={setFxOpen} accounts={allAccounts} />
 
       <TransferDialog
         open={transferOpen}

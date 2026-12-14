@@ -1,17 +1,34 @@
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { useSidebar } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
-import { Sun, Moon, Menu, Eye, EyeOff } from "lucide-react";
+import { Sun, Moon, Menu, Eye, EyeOff, PlusCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useState, useEffect } from "react";
 import { BranchSwitcher } from "@/components/BranchSwitcher";
 import { usePrivacy } from "@/contexts/PrivacyContext";
 import { NavSearch } from "@/components/NavSearch";
+import { QuickAddDialog } from "@/components/QuickAdd";
+import { useAuth } from "@/contexts/AuthContext";
+import { useLocation, useNavigate } from "react-router-dom";
 
 function HeaderBar() {
   const [darkMode, setDarkMode] = useState(false);
   const { toggleSidebar } = useSidebar();
   const { hidden, toggle: togglePrivacy } = usePrivacy();
+  const { role } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+
+  // The home-screen shortcut opens it with ?quick-add on the address.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (role !== "admin" || !params.has("quick-add")) return;
+    setQuickAddOpen(true);
+    params.delete("quick-add");
+    const rest = params.toString();
+    navigate({ pathname: location.pathname, search: rest ? `?${rest}` : "" }, { replace: true });
+  }, [location.search, location.pathname, role, navigate]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
@@ -25,7 +42,22 @@ function HeaderBar() {
         </Button>
         <NavSearch />
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1 sm:gap-2">
+        {role === "admin" && (
+          <>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setQuickAddOpen(true)}
+              className="h-8 w-8 rounded-lg shrink-0"
+              title="Quick Add: record a bank or cash entry"
+              aria-label="Quick Add"
+            >
+              <PlusCircle className="h-[18px] w-[18px]" />
+            </Button>
+            <QuickAddDialog open={quickAddOpen} onOpenChange={setQuickAddOpen} />
+          </>
+        )}
         <BranchSwitcher />
         {/* Next to the branch switcher, where the eye is already looking. */}
         <Button
