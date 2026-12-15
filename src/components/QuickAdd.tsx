@@ -7,18 +7,15 @@
  * buttons that fill in the account, In/Out, category and payee; ones you
  * star are kept on this device even if used rarely. The account last used
  * stays picked, and the date is today unless changed. The second tab buys
- * RMB in one step (see FxCashIn).
+ * RMB in one step (see FxCashIn). Once an entry is saved the pop-up closes.
  */
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, subDays } from "date-fns";
 import { toast } from "sonner";
-import { Star, X, ChevronDown } from "lucide-react";
+import { Star, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { CategorySelect } from "@/components/CategorySelect";
 import { DateField } from "@/components/DateField";
 import { FxCashInForm } from "@/components/FxCashIn";
@@ -33,18 +30,43 @@ import {
 const today = () => format(new Date(), "yyyy-MM-dd");
 const LAST_ACCOUNT = "itshoppe.quick-add.account";
 
+type Mode = "entry" | "fx";
+
 export function QuickAddDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const [mode, setMode] = useState<Mode>("entry");
+  const close = () => onOpenChange(false);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md max-h-[92dvh] overflow-y-auto p-4 sm:p-6">
-        <DialogHeader><DialogTitle className="text-lg">Quick Add</DialogTitle></DialogHeader>
-        <QuickAdd />
+    <Dialog open={open} onOpenChange={(o) => { onOpenChange(o); if (!o) setMode("entry"); }}>
+      <DialogContent className="sm:max-w-md max-h-[92dvh] overflow-y-auto overflow-x-hidden gap-0 p-0">
+        <div className="sticky top-0 z-10 border-b bg-background px-5 pt-4">
+          <DialogTitle className="text-base font-semibold">Quick add</DialogTitle>
+          <DialogDescription className="sr-only">Record a bank or cash entry</DialogDescription>
+          <nav className="-mb-px mt-3 flex gap-5 text-sm">
+            {([["entry", "Expense / income"], ["fx", "Buy RMB"]] as const).map(([m, label]) => (
+              <button
+                key={m} type="button" onClick={() => setMode(m)}
+                className={cn(
+                  "border-b-2 pb-2.5 transition-colors",
+                  mode === m ? "border-foreground font-medium text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >{label}</button>
+            ))}
+          </nav>
+        </div>
+        <div className="min-w-0 px-5 pb-5 pt-4">
+          {mode === "entry" ? <QuickAdd onDone={close} /> : <FxTab onDone={close} />}
+        </div>
       </DialogContent>
     </Dialog>
   );
 }
 
-function QuickAdd() {
+function FxTab({ onDone }: { onDone: () => void }) {
+  const { data: accounts = [] } = useQuery({ queryKey: ["cash-accounts"], queryFn: getCashAccounts });
+  return <FxCashInForm accounts={accounts} onDone={onDone} />;
+}
+
+function QuickAdd({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient();
   const { data: allAccounts = [] } = useQuery({ queryKey: ["cash-accounts"], queryFn: getCashAccounts });
   const accounts = useMemo(() => allAccounts.filter((a) => a.is_active), [allAccounts]);
@@ -93,12 +115,6 @@ function QuickAdd() {
     amountRef.current?.focus();
   };
 
-  const reset = () => {
-    setAmount(""); setPayee(""); setCategory(""); setReference(""); setNotes(""); setFxRate("");
-    setDate(today()); setDirection("out"); setMore(false);
-    amountRef.current?.focus();
-  };
-
   const createMut = useMutation({
     mutationFn: createCashTransaction,
     onSuccess: (t) => {
@@ -107,7 +123,7 @@ function QuickAdd() {
       queryClient.invalidateQueries({ queryKey: ["cash-transactions"] });
       queryClient.invalidateQueries({ queryKey: ["cash-accounts"] });
       queryClient.invalidateQueries({ queryKey: ["quick-add-recent"] });
-      reset();
+      onDone();
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -125,174 +141,211 @@ function QuickAdd() {
     });
   };
 
-  const todays = recent.filter((t) => t.created_at.slice(0, 10) === today() || t.txn_date === today()).slice(0, 15);
+  const todays = recent.filter((t) => t.created_at.slice(0, 10) === today() || t.txn_date === today()).slice(0, 8);
   const multi = accounts.length > 1;
+  const foreignAcct = !!account && isForeign(account);
+  const shortcuts = [
+    ...saved.filter((s) => accountById[s.account_id]).map((s) => ({ s, starred: true })),
+    ...frequent.map((s) => ({ s, starred: false })),
+  ];
 
-  const chip = (s: Shortcut & { uses?: number }, isStarred: boolean) => {
+  const shortcut = ({ s, starred }: { s: Shortcut & { uses?: number }; starred: boolean }) => {
     const active = current && sameShortcut(current, s);
+    const meta = [s.direction === "in" ? "in" : "", multi ? accountById[s.account_id]?.name ?? "?" : "", s.amount ? peso(s.amount) : ""]
+      .filter(Boolean).join(" · ");
     return (
-      <div key={`${isStarred}-${s.account_id}-${s.direction}-${s.payee}-${s.category}`} className="relative">
+      <div key={`${starred}-${s.account_id}-${s.direction}-${s.payee}-${s.category}`} className="relative shrink-0">
         <button
           type="button"
           onClick={() => apply(s)}
           className={cn(
-            "rounded-full border px-3 py-1.5 text-xs text-left leading-tight",
-            active ? "border-primary bg-primary/10" : "bg-background hover:bg-muted",
+            "flex h-full flex-col items-start rounded-md border px-2.5 py-1.5 text-left text-[13px] leading-tight transition-colors",
+            active ? "border-foreground/60 bg-muted" : "hover:bg-muted/60",
           )}
         >
-          {isStarred && <Star className="inline h-3 w-3 mr-1 -mt-0.5 fill-amber-400 text-amber-400" />}
-          <span className="font-medium">{s.payee}</span>
-          <span className="text-muted-foreground">
-            {s.direction === "in" ? " · in" : ""}{multi ? ` · ${accountById[s.account_id]?.name ?? "?"}` : ""}
-            {s.amount ? ` · ${peso(s.amount)}` : ""}
+          <span className="flex items-center gap-1 font-medium">
+            {starred && <Star className="h-3 w-3 fill-amber-400 text-amber-400" />}
+            {s.payee}
           </span>
+          {meta && <span className="mt-0.5 text-[11px] text-muted-foreground">{meta}</span>}
         </button>
-        {isStarred && editingShortcuts && (
+        {starred && editingShortcuts && (
           <button
             type="button" aria-label={`Remove ${s.payee}`}
             onClick={() => setSaved((l) => removeShortcut(l, s))}
-            className="absolute -top-1.5 -right-1.5 rounded-full bg-destructive text-destructive-foreground p-0.5"
+            className="absolute -right-1.5 -top-1.5 rounded-full border bg-background p-0.5 text-muted-foreground hover:text-destructive"
           ><X className="h-3 w-3" /></button>
         )}
       </div>
     );
   };
 
+  const sectionLabel = "text-xs text-muted-foreground";
+
   return (
-    <div className="w-full space-y-4">
-      <Tabs defaultValue="entry">
-        <TabsList className="grid w-full grid-cols-2">
-          <TabsTrigger value="entry">Expense / Income</TabsTrigger>
-          <TabsTrigger value="fx">Buy RMB</TabsTrigger>
-        </TabsList>
+    <div className="space-y-5">
+      {/* In / out, and the amount */}
+      <div>
+        <div className="inline-flex rounded-md bg-muted p-0.5 text-sm">
+          {(["out", "in"] as const).map((d) => (
+            <button
+              key={d} type="button" onClick={() => setDirection(d)}
+              className={cn(
+                "rounded px-3.5 py-1 transition-colors",
+                direction === d ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground",
+                direction === d && (d === "out" ? "text-red-600" : "text-emerald-700"),
+              )}
+            >{d === "out" ? "Money out" : "Money in"}</button>
+          ))}
+        </div>
 
-        <TabsContent value="entry" className="space-y-4 pt-2">
-          {(saved.length > 0 || frequent.length > 0) && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs text-muted-foreground">Tap to fill in</Label>
-                {saved.length > 0 && (
-                  <button type="button" className="text-xs text-muted-foreground underline" onClick={() => setEditingShortcuts((v) => !v)}>
-                    {editingShortcuts ? "Done" : "Edit starred"}
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {saved.filter((s) => accountById[s.account_id]).map((s) => chip(s, true))}
-                {frequent.map((s) => chip(s, false))}
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-2">
-            {(["out", "in"] as const).map((d) => (
-              <Button
-                key={d} type="button" variant={direction === d ? "default" : "outline"}
-                className={cn("h-10", direction === d && (d === "out" ? "bg-red-600 hover:bg-red-600/90" : "bg-emerald-600 hover:bg-emerald-600/90"))}
-                onClick={() => setDirection(d)}
-              >{d === "out" ? "Money out" : "Money in"}</Button>
-            ))}
-          </div>
-
-          <Input
-            ref={amountRef} autoFocus inputMode="decimal" placeholder={account && isForeign(account) ? `${account.currency} 0.00` : "₱ 0.00"}
+        <label className="mt-3 flex items-baseline gap-2 border-b pb-1 focus-within:border-foreground">
+          <span className={cn("shrink-0 whitespace-nowrap text-2xl font-medium", direction === "out" ? "text-red-600" : "text-emerald-700")}>
+            {direction === "out" ? "−" : "+"}{foreignAcct ? "" : "₱"}
+          </span>
+          {foreignAcct && <span className="shrink-0 text-sm font-medium text-muted-foreground">{account.currency}</span>}
+          <input
+            ref={amountRef} autoFocus inputMode="decimal" placeholder="0.00" aria-label="Amount"
             value={amount} onChange={(e) => setAmount(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") submit(); }}
-            className="h-14 text-3xl font-semibold tabular-nums text-center"
+            className="min-w-0 flex-1 bg-transparent !text-4xl font-semibold tabular-nums tracking-tight outline-none placeholder:text-muted-foreground/40"
           />
+        </label>
+      </div>
 
-          <div className="flex flex-wrap gap-2">
+      {/* Which account */}
+      {accounts.length > 0 && (
+        <div className="space-y-1.5">
+          <div className={sectionLabel}>{direction === "out" ? "Paid from" : "Into"}</div>
+          <div className="flex flex-wrap gap-1.5">
             {accounts.map((a) => (
               <button
                 key={a.id} type="button" onClick={() => setAccountId(a.id)}
-                className={cn("rounded-lg border px-3 py-2 text-sm", account?.id === a.id ? "border-primary bg-primary/10 font-medium" : "bg-background")}
-              >{a.name}{isForeign(a) ? ` (${a.currency})` : ""}</button>
+                className={cn(
+                  "rounded-md border px-3 py-1.5 text-sm transition-colors",
+                  account?.id === a.id ? "border-foreground bg-foreground text-background" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >{a.name}{isForeign(a) ? ` · ${a.currency}` : ""}</button>
             ))}
           </div>
+        </div>
+      )}
 
-          <div className="space-y-1.5">
-            <Label className="text-xs font-medium">{direction === "out" ? "Paid to" : "From"}</Label>
-            <Input list="quick-add-payees" value={payee} onChange={(e) => setPayee(e.target.value)} className="h-10" placeholder="e.g. Ace Hardware" />
-            <datalist id="quick-add-payees">{payeeOptions.map((p) => <option key={p} value={p} />)}</datalist>
+      {/* Payees used before, one tap to fill in */}
+      {shortcuts.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <div className={sectionLabel}>Recent</div>
+            {saved.length > 0 && (
+              <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setEditingShortcuts((v) => !v)}>
+                {editingShortcuts ? "Done" : "Edit starred"}
+              </button>
+            )}
           </div>
-          <div className="space-y-1.5">
-            <Label className="text-xs font-medium">Category</Label>
-            <CategorySelect expensesOnly placeholder="No category" value={category} onChange={setCategory} />
+          <div className="-mx-5 flex gap-1.5 overflow-x-auto px-5 pb-1 pt-1.5 [scrollbar-width:none]">
+            {shortcuts.map(shortcut)}
           </div>
+        </div>
+      )}
 
-          {needsRate && (
-            <div className="space-y-1.5">
-              <Label className="text-xs font-medium">₱ per 1 {account?.currency} *</Label>
-              <Input inputMode="decimal" value={fxRate} onChange={(e) => setFxRate(e.target.value)} className="h-10" placeholder="e.g. 9.6" />
-            </div>
-          )}
-
-          <button type="button" onClick={() => setMore((v) => !v)} className="flex items-center gap-1 text-xs text-muted-foreground">
-            <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", more && "rotate-180")} />
-            {date === today() ? "Today" : date}{reference ? ` · ${reference}` : ""} · date, reference, notes
+      {/* Details */}
+      <div className="divide-y rounded-md border">
+        <div className="flex items-center gap-3 px-3">
+          <span className="w-20 shrink-0 text-sm text-muted-foreground">{direction === "out" ? "For" : "From"}</span>
+          <input
+            list="quick-add-payees" value={payee} onChange={(e) => setPayee(e.target.value)} placeholder={direction === "out" ? "e.g. Shop rent, packaging" : "e.g. Shopee payout"}
+            className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/50"
+          />
+          <datalist id="quick-add-payees">{payeeOptions.map((p) => <option key={p} value={p} />)}</datalist>
+          <button
+            type="button" disabled={!current}
+            title={isSaved ? "Unstar" : "Star: keep as a one-tap button"}
+            aria-label={isSaved ? "Unstar" : "Star"}
+            onClick={() => {
+              if (!current) return;
+              if (isSaved) { setSaved((l) => removeShortcut(l, current)); return; }
+              setSaved((l) => saveShortcut(l, current));
+              toast.success(`Starred "${current.payee}"`);
+            }}
+            className="-mr-1 p-1 text-muted-foreground hover:text-foreground disabled:opacity-30"
+          >
+            <Star className={cn("h-4 w-4", isSaved && "fill-amber-400 text-amber-400")} />
           </button>
-          {more && (
-            <div className="grid gap-3 rounded-lg border p-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-medium">Date</Label>
-                <DateField value={date} onChange={(v) => setDate(v || today())} clearable={false} />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-medium">Reference</Label>
-                <Input value={reference} onChange={(e) => setReference(e.target.value)} className="h-9" placeholder="OR / slip no." />
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs font-medium">Notes</Label>
-                <Input value={notes} onChange={(e) => setNotes(e.target.value)} className="h-9" />
-              </div>
-            </div>
-          )}
-
-          <div className="flex gap-2">
-            <Button onClick={submit} disabled={createMut.isPending} className="h-12 flex-1 text-base">
-              {createMut.isPending ? "Saving…" : "Save"}
-            </Button>
-            <Button
-              type="button" variant="outline" className="h-12 px-3" disabled={!current}
-              title={isSaved ? "Remove from starred" : "Star: keep as a one-tap button"}
-              onClick={() => {
-                if (!current) return;
-                if (isSaved) { setSaved((l) => removeShortcut(l, current)); return; }
-                setSaved((l) => saveShortcut(l, current));
-                toast.success(`Starred "${current.payee}"`);
-              }}
-            >
-              <Star className={cn("h-5 w-5", isSaved && "fill-amber-400 text-amber-400")} />
-            </Button>
+        </div>
+        <div className="flex items-center gap-3 px-3 py-1">
+          <span className="w-20 shrink-0 text-sm text-muted-foreground">Category</span>
+          <CategorySelect
+            expensesOnly placeholder="None" value={category} onChange={setCategory}
+            className="h-9 flex-1 justify-between border-0 bg-transparent px-0 font-normal shadow-none hover:bg-transparent"
+          />
+        </div>
+        {needsRate && (
+          <div className="flex items-center gap-3 px-3">
+            <span className="w-20 shrink-0 text-sm text-muted-foreground">Rate</span>
+            <input
+              inputMode="decimal" value={fxRate} onChange={(e) => setFxRate(e.target.value)} placeholder={`₱ per 1 ${account?.currency}, e.g. 9.6`}
+              className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/50"
+            />
           </div>
-
-          {todays.length > 0 && (
-            <div className="space-y-1 pt-2">
-              <Label className="text-xs text-muted-foreground">Today</Label>
-              <div className="divide-y rounded-lg border text-sm">
-                {todays.map((t) => (
-                  <div key={t.id} className="flex items-center justify-between px-3 py-2">
-                    <div className="min-w-0">
-                      <div className="truncate">{t.payee || t.category || "—"}</div>
-                      <div className="text-[11px] text-muted-foreground">{accountById[t.account_id]?.name ?? ""}{t.category && t.payee ? ` · ${t.category}` : ""}</div>
-                    </div>
-                    <div className={cn("tabular-nums font-medium shrink-0", t.direction === "out" ? "text-red-600" : "text-emerald-600")}>
-                      {t.direction === "out" ? "−" : "+"}
-                      {isForeign(accountById[t.account_id] ?? { currency: "PHP" })
-                        ? `${accountById[t.account_id]?.currency} ${Number(t.amount).toLocaleString()}`
-                        : peso(t.amount)}
-                    </div>
-                  </div>
-                ))}
-              </div>
+        )}
+        {more ? (
+          <>
+            <div className="flex items-center gap-3 px-3 py-1.5">
+              <span className="w-20 shrink-0 text-sm text-muted-foreground">Date</span>
+              <div className="flex-1"><DateField value={date} onChange={(v) => setDate(v || today())} clearable={false} /></div>
             </div>
-          )}
-        </TabsContent>
+            <div className="flex items-center gap-3 px-3">
+              <span className="w-20 shrink-0 text-sm text-muted-foreground">Reference</span>
+              <input
+                value={reference} onChange={(e) => setReference(e.target.value)} placeholder="OR / slip no."
+                className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground/50"
+              />
+            </div>
+            <div className="flex items-center gap-3 px-3">
+              <span className="w-20 shrink-0 text-sm text-muted-foreground">Notes</span>
+              <input
+                value={notes} onChange={(e) => setNotes(e.target.value)}
+                className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none"
+              />
+            </div>
+          </>
+        ) : (
+          <button
+            type="button" onClick={() => setMore(true)}
+            className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm hover:bg-muted/40"
+          >
+            <span className="w-20 shrink-0 text-muted-foreground">Date</span>
+            <span className="flex-1">{date === today() ? "Today" : date}</span>
+            <span className="text-xs text-muted-foreground">+ reference, notes</span>
+          </button>
+        )}
+      </div>
 
-        <TabsContent value="fx" className="pt-2">
-          <FxCashInForm accounts={allAccounts} />
-        </TabsContent>
-      </Tabs>
+      <Button onClick={submit} disabled={createMut.isPending} className="h-11 w-full text-[15px]">
+        {createMut.isPending ? "Saving…" : "Save"}
+      </Button>
+
+      {todays.length > 0 && (
+        <div className="space-y-1">
+          <div className={sectionLabel}>Today so far</div>
+          <div className="text-sm">
+            {todays.map((t) => (
+              <div key={t.id} className="flex items-baseline justify-between gap-3 border-b border-dashed py-1.5 last:border-0">
+                <div className="min-w-0 truncate">
+                  {t.payee || t.category || "—"}
+                  <span className="text-xs text-muted-foreground"> · {accountById[t.account_id]?.name ?? ""}</span>
+                </div>
+                <div className={cn("shrink-0 tabular-nums", t.direction === "out" ? "text-red-600" : "text-emerald-700")}>
+                  {t.direction === "out" ? "−" : "+"}
+                  {isForeign(accountById[t.account_id] ?? { currency: "PHP" })
+                    ? `${accountById[t.account_id]?.currency} ${Number(t.amount).toLocaleString()}`
+                    : peso(t.amount)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
