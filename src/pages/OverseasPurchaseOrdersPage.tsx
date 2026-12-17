@@ -17,7 +17,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Plus, Pencil, Trash2, ShoppingCart, Eye, X, PackageCheck, Upload, Search, FileDown, Truck, BadgeDollarSign, HandCoins, ArrowUp, ArrowDown, MapPin, Container, MoreHorizontal } from "lucide-react";
+import { Plus, Pencil, Trash2, ShoppingCart, Eye, X, PackageCheck, Upload, Search, FileDown, Truck, BadgeDollarSign, HandCoins, ArrowUp, ArrowDown, MapPin, Container, MoreHorizontal, Send } from "lucide-react";
+import { EveronSendDialog } from "@/components/EveronSendDialog";
+import { sendPoToEveron, type EveronPoFields } from "@/lib/everon-po-link";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { moveItem } from "@/lib/reorder";
 import { useDragReorder } from "@/hooks/use-drag-reorder";
@@ -146,6 +148,7 @@ export default function OverseasPurchaseOrdersPage() {
   const { isAdmin } = usePermissions();
   /** The PO whose cargo bill is being entered (admin only). */
   const [cargoPO, setCargoPO] = useState<OverseasPurchaseOrder | null>(null);
+  const [everonPO, setEveronPO] = useState<OverseasPurchaseOrder | null>(null);
   const { branches, activeBranchId } = useBranch();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<OverseasPurchaseOrder | null>(null);
@@ -229,6 +232,46 @@ export default function OverseasPurchaseOrdersPage() {
       </span>
     );
   };
+
+  /** Where this PO went in Everon, once it has been sent. */
+  const everonTag = (po: OverseasPurchaseOrder) => {
+    const e = po as OverseasPurchaseOrder & EveronPoFields;
+    if (!e.everon_po_number) return null;
+    return (
+      <span
+        className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary whitespace-nowrap"
+        title={`Sent to Everon${e.everon_sent_at ? ` on ${new Date(e.everon_sent_at).toLocaleDateString()}` : ""}${e.everon_status === "received" ? " · received there" : ""}`}
+      >
+        <Send className="h-3 w-3" /> Everon {e.everon_po_number}
+      </span>
+    );
+  };
+
+  // Sends each ticked PO, leaving out the lines left out last time. One that
+  // fails doesn't stop the rest; they are listed at the end.
+  const bulkEveronMut = useMutation({
+    mutationFn: async () => {
+      const done: string[] = [];
+      const failed: string[] = [];
+      for (const id of selectedIds) {
+        const po = orders.find((o) => o.id === id) as (OverseasPurchaseOrder & EveronPoFields) | undefined;
+        if (!po) continue;
+        try {
+          await sendPoToEveron(po.id, po.everon_excluded_line_ids ?? []);
+          done.push(docNo(po.po_number));
+        } catch (e: any) {
+          failed.push(`${docNo(po.po_number)}: ${e.message}`);
+        }
+      }
+      return { done, failed };
+    },
+    onSuccess: ({ done, failed }) => {
+      queryClient.invalidateQueries({ queryKey: ["overseas_pos"] });
+      if (done.length) toast.success(`Sent ${done.length} PO${done.length === 1 ? "" : "s"} to Everon`);
+      if (failed.length) toast.error(`Not sent — ${failed.join("; ")}`, { duration: 12000 });
+      if (!failed.length) setSelectedIds(new Set());
+    },
+  });
 
   const { data: poPayments = [] } = useQuery({
     queryKey: ["overseas_po_payments"],
@@ -1320,6 +1363,10 @@ export default function OverseasPurchaseOrdersPage() {
                             <DropdownMenuItem onSelect={() => setCargoPO(po)}><Container className="mr-2 h-3.5 w-3.5" /> Cargo & landed costs</DropdownMenuItem>
                           )}
                           <DropdownMenuItem onSelect={() => openEdit(po)}><Pencil className="mr-2 h-3.5 w-3.5" /> Edit</DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => setEveronPO(po)}>
+                            <Send className="mr-2 h-3.5 w-3.5" />
+                            {(po as OverseasPurchaseOrder & EveronPoFields).everon_po_number ? "Update in Everon" : "Send to Everon"}
+                          </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => deleteMut.mutate(po.id)}><Trash2 className="mr-2 h-3.5 w-3.5" /> Delete</DropdownMenuItem>
                         </DropdownMenuContent>
@@ -1390,6 +1437,9 @@ export default function OverseasPurchaseOrdersPage() {
                 updateOne={async (id, patch) => { await updateOverseasPurchaseOrder(id, patch as any); }}
                 onSuccess={() => { queryClient.invalidateQueries({ queryKey: ["overseas_pos"] }); setSelectedIds(new Set()); }}
               />
+              <Button variant="outline" size="sm" onClick={() => bulkEveronMut.mutate()} disabled={bulkEveronMut.isPending}>
+                <Send className="h-4 w-4 mr-1" /> {bulkEveronMut.isPending ? "Sending…" : `Send ${selectedIds.size} to Everon`}
+              </Button>
               <Button variant="destructive" size="sm" onClick={() => bulkDeleteMut.mutate()} disabled={bulkDeleteMut.isPending}>
                 <Trash2 className="h-4 w-4 mr-1" /> Delete {selectedIds.size} selected
               </Button>
@@ -1837,6 +1887,7 @@ export default function OverseasPurchaseOrdersPage() {
       </Dialog>
 
       <CargoCostDialog po={cargoPO} open={!!cargoPO} onOpenChange={(o) => { if (!o) setCargoPO(null); }} />
+      <EveronSendDialog po={everonPO as any} onOpenChange={(o) => { if (!o) setEveronPO(null); }} />
 
       <Dialog open={!!viewPO} onOpenChange={() => setViewPO(null)}>
         {/* Full screen on a phone: the product list is the point of this view,
@@ -2348,7 +2399,7 @@ export default function OverseasPurchaseOrdersPage() {
                   selected={selectedIds.has(po.id)}
                   onToggleSelect={() => toggleOne(po.id)}
                   actions={renderOverseasPOActions(po)}
-                  cargoTag={cargoTag(po.id)}
+                  cargoTag={<>{cargoTag(po.id)}{everonTag(po)}</>}
                   onOpen={() => setViewPO(po)}
                   balanceLeft={paidSoFar(po.id) > 0 && !isPaidStatus(po.status) ? phpBalance(po) : null}
                   renderDetails={() => <OverseasPOLinesPanel items={poItems} currency={po.currency} isAdmin={isAdmin} />}
@@ -2412,6 +2463,7 @@ export default function OverseasPurchaseOrdersPage() {
                   <div className="flex flex-wrap items-center gap-1">
                     <StatusBadge status={po.status} context="overseas_po" />
                     {cargoTag(po.id)}
+                    {everonTag(po)}
                   </div>
                 </TableCell>
                 <TableCell className="text-sm whitespace-nowrap">
