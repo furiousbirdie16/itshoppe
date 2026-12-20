@@ -129,6 +129,14 @@ describe("BusinessInsightsPage", () => {
     expect(screen.getAllByRole("grid")).toHaveLength(1);
   });
 
+  it("has one Export button that offers both sheets", () => {
+    renderPage();
+    expect(screen.getAllByRole("button", { name: "Export" })).toHaveLength(1);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Export" }), { key: "Enter" });
+    expect(screen.getByRole("menuitem", { name: /This report/ })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Today's stock movement/ })).toBeInTheDocument();
+  });
+
   // A "Sales History" link elsewhere in the app arrives with ?item=<sku>. It
   // used to land on today's Overview with the item nowhere in sight.
   it("opens on the product with its full history when linked to with ?item", () => {
