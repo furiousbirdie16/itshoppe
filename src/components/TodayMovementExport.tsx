@@ -1,9 +1,7 @@
 import { useState } from "react";
-import { Download } from "lucide-react";
 import * as XLSX from "xlsx";
 import { format, startOfDay } from "date-fns";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAllRows } from "@/lib/paginate";
 import { useBranch } from "@/contexts/BranchContext";
@@ -13,11 +11,11 @@ import { buildTodayRows, type MovementLike } from "@/lib/today-movement";
 const db = supabase as any;
 
 /**
- * One click: a sheet of every product whose stock moved today, for the
- * branch being viewed (or each branch, on "All branches") — what sold, what
- * is left, and a blank column to fill in by hand.
+ * A sheet of every product whose stock moved today, for the branch being
+ * viewed (or each branch, on "All branches"): what sold, what is left, and a
+ * blank column to fill in by hand. Offered from Business Insights' Export menu.
  */
-export function TodayMovementExport() {
+export function useTodayMovementExport() {
   const { activeBranchId, activeBranch, branches } = useBranch();
   const [busy, setBusy] = useState(false);
 
@@ -81,17 +79,5 @@ export function TodayMovementExport() {
     }
   };
 
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="h-9 shrink-0 px-3 text-xs"
-      onClick={run}
-      disabled={busy}
-      title={`Products that moved today${activeBranch ? ` at ${activeBranch.branch_name}` : ", every branch"}`}
-    >
-      <Download className="h-4 w-4 md:mr-1.5" />
-      <span className="hidden md:inline">{busy ? "Exporting…" : "Today's movement"}</span>
-    </Button>
-  );
+  return { run, busy };
 }

@@ -14,7 +14,7 @@ import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetTrigger
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StatCard, FormulaRow } from "@/components/StatCard";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SortableHeader } from "@/components/SortableHeader";
 import { useSort } from "@/hooks/use-sort";
 import { cn } from "@/lib/utils";
@@ -23,7 +23,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { fetchAllRows } from "@/lib/paginate";
 import { useBranch } from "@/contexts/BranchContext";
 import { BranchScope } from "@/components/BranchScope";
-import { TodayMovementExport } from "@/components/TodayMovementExport";
+import { useTodayMovementExport } from "@/components/TodayMovementExport";
 import { costFromRows } from "@/lib/branch-cost";
 import { FilterCombobox } from "@/components/FilterCombobox";
 import { InsightsProductCard } from "@/components/InsightsProductCard";
@@ -365,6 +365,7 @@ export default function BusinessInsightsPage() {
   const [tab, setTab] = useState(itemParam ? "products" : "overview");
   // Defaults to 30 days: a single day says little, and stock-cover figures are
   // derived from the range's sales speed.
+  const todayExport = useTodayMovementExport();
   const [period, setPeriod] = useState<Period>({ kind: itemParam ? "all" : "30d" });
   const allTime = period.kind === "all";
   const [source, setSource] = useState<SourceFilter>("all");
@@ -1597,7 +1598,6 @@ export default function BusinessInsightsPage() {
           <p className="page-description"><BranchScope /> · Sales, profit and stock performance across online orders and invoices.</p>
         </div>
         <div className="flex items-center gap-2">
-          <TodayMovementExport />
           <Sheet open={filterDrawerOpen} onOpenChange={setFilterDrawerOpen}>
             <SheetTrigger asChild>
               <Button variant="outline" size="sm" className="h-9 shrink-0 px-3 text-xs" aria-label="Filters">
@@ -1641,10 +1641,25 @@ export default function BusinessInsightsPage() {
               </SheetFooter>
             </SheetContent>
           </Sheet>
-          <Button variant="outline" size="sm" className="h-9 shrink-0 px-3 text-xs" onClick={handleExport} aria-label="Export">
-            <Download className="h-4 w-4 md:mr-1.5" />
-            <span className="hidden md:inline">Export</span>
-          </Button>
+          {/* One Export button for both sheets: two look-alike icons on a phone told them apart by nothing. */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" className="h-9 shrink-0 px-3 text-xs" aria-label="Export" disabled={todayExport.busy}>
+                <Download className="h-4 w-4 mr-1.5" />
+                {todayExport.busy ? "Exporting…" : "Export"}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuItem onSelect={handleExport} className="flex-col items-start gap-0">
+                <span>This report</span>
+                <span className="text-xs text-muted-foreground">{format(dateFrom, "d MMM")} – {format(effectiveTo, "d MMM yyyy")}, every tab</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => todayExport.run()} className="flex-col items-start gap-0">
+                <span>Today's stock movement</span>
+                <span className="text-xs text-muted-foreground">Products that moved today{activeBranch ? ` at ${activeBranch.branch_name}` : ", every branch"}</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
