@@ -3,11 +3,9 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { peso } from "@/lib/currency";
-import { format, startOfDay, endOfDay, startOfMonth, endOfMonth, subDays, differenceInCalendarDays, parseISO } from "date-fns";
+import { format, startOfDay, endOfDay, subDays, differenceInCalendarDays, parseISO } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Calendar } from "@/components/ui/calendar";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
@@ -20,7 +18,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { SortableHeader } from "@/components/SortableHeader";
 import { useSort } from "@/hooks/use-sort";
 import { cn } from "@/lib/utils";
-import { CalendarIcon, DollarSign, Package, Search, ChevronRight, ChevronDown, Download, Filter, TrendingUp, AlertTriangle, ShoppingBag, Users, ArrowUp, ArrowDown, ArrowUpDown, Columns3, PackagePlus, PackageX, Boxes, Clock, Truck, LineChart } from "lucide-react";
+import { DollarSign, Package, Search, ChevronRight, ChevronDown, Download, Filter, TrendingUp, AlertTriangle, ShoppingBag, Users, ArrowUp, ArrowDown, ArrowUpDown, Columns3, PackagePlus, PackageX, Boxes, Clock, Truck, LineChart } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { fetchAllRows } from "@/lib/paginate";
 import { useBranch } from "@/contexts/BranchContext";
@@ -44,22 +42,13 @@ import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import { docNo } from "@/lib/doc-number";
 import { searchMatches } from "@/lib/search";
+import { InsightsPeriodPicker } from "@/components/InsightsPeriodPicker";
+import { periodRange, previousRange, type Period } from "@/lib/insights-period";
 
-type RangePreset = "today" | "7d" | "30d" | "60d" | "90d" | "month" | "all" | "custom";
 type SourceFilter = "all" | "online" | "invoice";
 type PaymentFilter = "all" | "paid" | "unpaid";
 type ProductSourceFilter = "all" | "local" | "import";
 
-const RANGE_OPTIONS: { v: RangePreset; l: string }[] = [
-  { v: "today", l: "Today" },
-  { v: "7d", l: "Last 7 days" },
-  { v: "30d", l: "Last 30 days" },
-  { v: "60d", l: "Last 60 days" },
-  { v: "90d", l: "Last 90 days" },
-  { v: "month", l: "This month" },
-  { v: "all", l: "All time" },
-  { v: "custom", l: "Custom range" },
-];
 const SOURCE_OPTIONS: { v: SourceFilter; l: string }[] = [
   { v: "all", l: "All sources" },
   { v: "online", l: "Online only" },
@@ -360,77 +349,6 @@ function SortableTh({ sortKey, label, sort, onToggle, align = "left", className 
   );
 }
 
-// Its own component, with its own open state, because the page renders this
-// twice — once in the desktop filter bar and once in the mobile one. Both are
-// always mounted (only CSS hides one), so sharing open state made the hidden
-// copy's dismissable layer treat the visible one's focus as an outside click
-// and shut both instantly.
-function CustomRangePickers({
-  from,
-  to,
-  onFrom,
-  onTo,
-}: {
-  from: Date | undefined;
-  to: Date | undefined;
-  onFrom: (d: Date | undefined) => void;
-  onTo: (d: Date | undefined) => void;
-}) {
-  // Controlled so choosing a start date can open the end picker straight away —
-  // a range is two choices, and the second should not need a separate tap.
-  const [fromOpen, setFromOpen] = useState(false);
-  const [toOpen, setToOpen] = useState(false);
-
-  return (
-    <div className="flex items-center gap-1">
-      <Popover open={fromOpen} onOpenChange={setFromOpen}>
-        <PopoverTrigger asChild>
-          <Button variant="outline" size="sm" className={cn("h-7 text-xs flex-1 md:w-[120px] md:flex-none justify-start", !from && "text-muted-foreground")}>
-            <CalendarIcon className="h-3 w-3 mr-1" />
-            {from ? format(from, "MM/dd/yyyy") : "From"}
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent className="w-auto p-0" align="start">
-          <Calendar
-            mode="single"
-            selected={from}
-            onSelect={(d) => {
-              onFrom(d);
-              setFromOpen(false);
-              if (d) setToOpen(true);
-            }}
-            initialFocus
-            className="p-3 pointer-events-auto"
-          />
-        </PopoverContent>
-      </Popover>
-      <span className="text-xs text-muted-foreground">—</span>
-      <Popover open={toOpen} onOpenChange={setToOpen}>
-        <PopoverTrigger asChild>
-          <Button variant="outline" size="sm" className={cn("h-7 text-xs flex-1 md:w-[120px] md:flex-none justify-start", !to && "text-muted-foreground")}>
-            <CalendarIcon className="h-3 w-3 mr-1" />
-            {to ? format(to, "MM/dd/yyyy") : "To"}
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent className="w-auto p-0" align="start">
-          <Calendar
-            mode="single"
-            selected={to}
-            defaultMonth={from}
-            disabled={from ? { before: from } : undefined}
-            onSelect={(d) => {
-              onTo(d);
-              setToOpen(false);
-            }}
-            initialFocus
-            className="p-3 pointer-events-auto"
-          />
-        </PopoverContent>
-      </Popover>
-    </div>
-  );
-}
-
 export default function BusinessInsightsPage() {
   const { role } = useAuth();
   const isAdmin = role === "admin";
@@ -447,9 +365,8 @@ export default function BusinessInsightsPage() {
   const [tab, setTab] = useState(itemParam ? "products" : "overview");
   // Defaults to 30 days: a single day says little, and stock-cover figures are
   // derived from the range's sales speed.
-  const [preset, setPreset] = useState<RangePreset>(itemParam ? "all" : "30d");
-  const [customFrom, setCustomFrom] = useState<Date | undefined>();
-  const [customTo, setCustomTo] = useState<Date | undefined>();
+  const [period, setPeriod] = useState<Period>({ kind: itemParam ? "all" : "30d" });
+  const allTime = period.kind === "all";
   const [source, setSource] = useState<SourceFilter>("all");
   const [payment, setPayment] = useState<PaymentFilter>("all");
   const [search, setSearch] = useState(itemParam);
@@ -496,20 +413,7 @@ export default function BusinessInsightsPage() {
     });
   };
 
-  const { dateFrom, dateTo } = useMemo(() => {
-    const now = new Date();
-    if (preset === "today") return { dateFrom: startOfDay(now), dateTo: endOfDay(now) };
-    if (preset === "7d") return { dateFrom: startOfDay(subDays(now, 6)), dateTo: endOfDay(now) };
-    if (preset === "30d") return { dateFrom: startOfDay(subDays(now, 29)), dateTo: endOfDay(now) };
-    if (preset === "60d") return { dateFrom: startOfDay(subDays(now, 59)), dateTo: endOfDay(now) };
-    if (preset === "90d") return { dateFrom: startOfDay(subDays(now, 89)), dateTo: endOfDay(now) };
-    if (preset === "month") return { dateFrom: startOfMonth(now), dateTo: endOfMonth(now) };
-    if (preset === "all") return { dateFrom: new Date(2000, 0, 1), dateTo: endOfDay(now) };
-    return {
-      dateFrom: customFrom ? startOfDay(customFrom) : startOfDay(subDays(now, 29)),
-      dateTo: customTo ? endOfDay(customTo) : endOfDay(now),
-    };
-  }, [preset, customFrom, customTo]);
+  const { from: dateFrom, to: dateTo } = useMemo(() => periodRange(period), [period]);
 
   const fromStr = format(dateFrom, "yyyy-MM-dd");
   const toStr = format(dateTo, "yyyy-MM-dd");
@@ -518,17 +422,11 @@ export default function BusinessInsightsPage() {
     return dateTo > today ? today : dateTo;
   }, [dateTo]);
 
-  // The comparison period: the same number of days immediately before this
-  // range. "All time" has nothing before it.
+  // The comparison period: the one just before, as long (see previousRange).
   const prevRange = useMemo(() => {
-    if (preset === "all") return null;
-    const span = Math.max(1, differenceInCalendarDays(effectiveTo, dateFrom) + 1);
-    return {
-      from: format(subDays(dateFrom, span), "yyyy-MM-dd"),
-      to: format(subDays(dateFrom, 1), "yyyy-MM-dd"),
-      days: span,
-    };
-  }, [preset, dateFrom, effectiveTo]);
+    const r = previousRange(period);
+    return r && { from: format(r.from, "yyyy-MM-dd"), to: format(r.to, "yyyy-MM-dd"), days: r.days };
+  }, [period]);
 
   // Helper: fetch all rows in pages to bypass PostgREST's default 1000-row cap
 
@@ -1599,7 +1497,7 @@ export default function BusinessInsightsPage() {
   const trend = useMemo(() => {
     const txns = aggregated.flatMap((r) => r.txns).filter((t) => t.date);
     let start = startOfDay(dateFrom);
-    if (preset === "all") {
+    if (allTime) {
       const first = txns.reduce<string | null>((m, t) => (m === null || t.date < m ? t.date : m), null);
       start = first ? startOfDay(parseISO(first)) : startOfDay(subDays(effectiveTo, 29));
     }
@@ -1615,7 +1513,7 @@ export default function BusinessInsightsPage() {
       if (t.profit != null) pt.profit += t.profit;
     }
     return { bucket, data: Array.from(points.values()) };
-  }, [aggregated, dateFrom, effectiveTo, preset]);
+  }, [aggregated, dateFrom, effectiveTo, allTime]);
 
   // "Needs attention" — counted over every product, not the Products-tab filters.
   const attention = useMemo(() => {
@@ -1689,7 +1587,6 @@ export default function BusinessInsightsPage() {
   const productColCount = 5 + (visibleCols.has("type") ? 1 : 0) + (isAdmin ? 2 + (visibleCols.has("cost") ? 1 : 0) + (visibleCols.has("gmroi") ? 1 : 0) : 0);
   const missingCostTotal = missingCostCount + missingOnlineCostCount;
   const inventoryValue = (itemsAll as any[]).reduce((s, i) => s + Number(i.quantity || 0) * Number(i.cost_price || 0), 0);
-  const rangeLabel = RANGE_OPTIONS.find((o) => o.v === preset)?.l ?? "";
 
   return (
     <div className="space-y-4 md:space-y-6">
@@ -1701,17 +1598,6 @@ export default function BusinessInsightsPage() {
         </div>
         <div className="flex items-center gap-2">
           <TodayMovementExport />
-          <Select value={preset} onValueChange={(v) => setPreset(v as RangePreset)}>
-            <SelectTrigger className="h-9 flex-1 text-sm md:w-[170px] md:flex-none" aria-label="Date range">
-              <CalendarIcon className="h-3.5 w-3.5 mr-1.5 text-muted-foreground" />
-              <SelectValue>{rangeLabel}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {RANGE_OPTIONS.map((o) => (
-                <SelectItem key={o.v} value={o.v}>{o.l}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
           <Sheet open={filterDrawerOpen} onOpenChange={setFilterDrawerOpen}>
             <SheetTrigger asChild>
               <Button variant="outline" size="sm" className="h-9 shrink-0 px-3 text-xs" aria-label="Filters">
@@ -1762,14 +1648,10 @@ export default function BusinessInsightsPage() {
         </div>
       </div>
 
-      {preset === "custom" && (
-        <div className="flex md:justify-end">
-          <CustomRangePickers from={customFrom} to={customTo} onFrom={setCustomFrom} onTo={setCustomTo} />
-        </div>
-      )}
+      <InsightsPeriodPicker value={period} onChange={setPeriod} />
 
       <div className="text-xs text-muted-foreground -mt-2">
-        {activeBranch ? `${activeBranch.branch_name} (${activeBranch.branch_code})` : "All branches"} · {format(dateFrom, "MMM d, yyyy")} — {format(dateTo, "MMM d, yyyy")} · {daysInRange} day{daysInRange === 1 ? "" : "s"}
+        {activeBranch ? `${activeBranch.branch_name} (${activeBranch.branch_code})` : "All branches"} · {format(dateFrom, "MMM d, yyyy")} — {format(effectiveTo, "MMM d, yyyy")} · {daysInRange} day{daysInRange === 1 ? "" : "s"}
       </div>
 
       <Tabs value={tab} onValueChange={setTab} className="space-y-4">
@@ -2310,7 +2192,7 @@ export default function BusinessInsightsPage() {
             toStr={toStr}
             dateFrom={dateFrom}
             effectiveTo={effectiveTo}
-            allTime={preset === "all"}
+            allTime={allTime}
             branchId={activeBranchId}
             isAdmin={isAdmin}
             money={money}
