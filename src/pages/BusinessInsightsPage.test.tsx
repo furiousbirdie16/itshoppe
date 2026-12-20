@@ -77,8 +77,8 @@ describe("BusinessInsightsPage", () => {
 
   it("keeps the sales filters behind one drawer instead of an inline bar", () => {
     renderPage();
-    // The toolbar shows only the range picker, the drawer trigger and export.
-    expect(screen.getByRole("combobox", { name: "Date range" })).toHaveTextContent("Last 30 days");
+    // The toolbar shows only the drawer trigger and export; dates have their own row.
+    expect(screen.getByRole("radio", { name: "Past 30 Days" })).toHaveAttribute("aria-checked", "true");
     expect(screen.queryByText("All payments")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /filter/i }));
@@ -115,15 +115,17 @@ describe("BusinessInsightsPage", () => {
     expect(screen.queryByTestId("filter-count")).toBeNull();
   });
 
-  it("shows one pair of date pickers for a custom range", () => {
+  it("offers Shopee's date periods and picks one day from a calendar", () => {
     renderPage();
-    fireEvent.keyDown(screen.getByRole("combobox", { name: "Date range" }), { key: "Enter" });
-    fireEvent.click(screen.getByRole("option", { name: "Custom range" }));
+    const group = screen.getByRole("radiogroup", { name: "Date period" });
+    expect(within(group).getAllByRole("radio").map((r) => r.textContent)).toEqual([
+      "Real-Time", "Yesterday", "Past 7 Days", "Past 30 Days", "By Day", "By Week", "By Month", "All Time",
+    ]);
 
-    const fromButtons = screen.getAllByRole("button", { name: "From" });
-    expect(fromButtons).toHaveLength(1);
+    fireEvent.click(screen.getByRole("radio", { name: "Yesterday" }));
+    expect(screen.getByRole("radio", { name: "Yesterday" })).toHaveAttribute("aria-checked", "true");
 
-    fireEvent.click(fromButtons[0]);
+    fireEvent.click(screen.getByRole("radio", { name: "By Day" }));
     expect(screen.getAllByRole("grid")).toHaveLength(1);
   });
 
@@ -135,10 +137,10 @@ describe("BusinessInsightsPage", () => {
     expect(screen.getAllByDisplayValue("SKU-42").length).toBeGreaterThan(0);
   });
 
-  it("opens on Overview for the last 30 days when no item is linked", () => {
+  it("opens on Overview for the past 30 days when no item is linked", () => {
     renderPage();
     expect(screen.getByRole("tab", { name: /Overview/ })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("combobox", { name: "Date range" })).toHaveTextContent("Last 30 days");
+    expect(screen.getByRole("radio", { name: "Past 30 Days" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("says so when nothing needs attention", () => {
