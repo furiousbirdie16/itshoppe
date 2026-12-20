@@ -441,8 +441,14 @@ export default function OverseasPurchaseOrdersPage() {
     for (const b of branches) m.set(b.id, `${b.branch_name} (${b.branch_code})`);
     return m;
   }, [branches]);
-  const filteredOrders = orders.filter((order: any) => {
-    if (activeBranchId && order.branch_id !== activeBranchId) return false;
+  // The orders of the branch picked in the top bar (every order on "All
+  // branches"). The tab counts and totals are counted over these, so Gen San
+  // does not show Manila's orders in its numbers.
+  const branchOrders = useMemo(
+    () => (activeBranchId ? orders.filter((o: any) => o.branch_id === activeBranchId) : orders),
+    [orders, activeBranchId],
+  );
+  const filteredOrders = branchOrders.filter((order: any) => {
     if (statusFilter !== "all" && statusBuckets[order.status] !== statusFilter) return false;
 
     const q = search.trim().toLowerCase();
@@ -458,7 +464,7 @@ export default function OverseasPurchaseOrdersPage() {
       branchNameById.get(order.branch_id) || "",
     ]);
   });
-  const bucketCounts = orders.reduce(
+  const bucketCounts = branchOrders.reduce(
     (acc, o: any) => {
       const b = statusBuckets[o.status];
       if (b) acc[b]++;
@@ -1218,7 +1224,7 @@ export default function OverseasPurchaseOrdersPage() {
 
   // Total value of items not yet received across POs that are NOT marked received (in PHP)
   const notReceivedPhpTotal = (() => {
-    const openPos = new Map(orders.filter(o => o.status !== "received").map(o => [o.id, o.exchange_rate || 1]));
+    const openPos = new Map(branchOrders.filter((o: any) => o.status !== "received").map(o => [o.id, o.exchange_rate || 1]));
     let total = 0;
     for (const li of allPOItems) {
       const remaining = (li.quantity || 0) - (li.received_quantity || 0);
@@ -1261,7 +1267,7 @@ export default function OverseasPurchaseOrdersPage() {
     return { value, outstanding };
   }, [filteredOrders, allPOItems]);
 
-  const isNarrowed = filteredOrders.length !== orders.length;
+  const isNarrowed = filteredOrders.length !== branchOrders.length;
 
   const handleSubmit = () => {
     if (createMut.isPending || updateMut.isPending) return;
@@ -1379,7 +1385,7 @@ export default function OverseasPurchaseOrdersPage() {
     <div className="space-y-6">
         <div className="page-header mb-0">
           <h1 className="page-title">Overseas PO</h1>
-          <p className="page-description"><BranchScope /> · {filteredOrders.length} order{filteredOrders.length !== 1 ? "s" : ""}{filteredOrders.length !== orders.length ? ` (filtered from ${orders.length})` : ""} • Stock added when marked received</p>
+          <p className="page-description"><BranchScope /> · {filteredOrders.length} order{filteredOrders.length !== 1 ? "s" : ""}{filteredOrders.length !== branchOrders.length ? ` (filtered from ${branchOrders.length})` : ""} • Stock added when marked received</p>
           {/* What the currency on hand actually cost, not a market rate — it is
               the figure an order should be valued at. */}
           {isAdmin && fxHoldings.length > 0 && (
@@ -1503,7 +1509,7 @@ export default function OverseasPurchaseOrdersPage() {
         <div className="-mx-3 w-[calc(100%+1.5rem)] overflow-x-auto px-3 sm:mx-0 sm:w-auto sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <div className="inline-flex rounded-lg border bg-card p-0.5 whitespace-nowrap">
           {([
-            { key: "all", label: `All (${orders.length})` },
+            { key: "all", label: `All (${branchOrders.length})` },
             { key: "not_shipped", label: `Not Shipped (${bucketCounts.not_shipped})` },
             { key: "incoming", label: `Incoming (${bucketCounts.incoming})` },
             { key: "received", label: `Received (${bucketCounts.received})` },
@@ -2349,7 +2355,7 @@ export default function OverseasPurchaseOrdersPage() {
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-xs text-muted-foreground">Total Not Yet Received</p>
-              <p className="text-xs text-muted-foreground mt-0.5">Value of outstanding items across all overseas POs (PHP equivalent)</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Value of outstanding items across {activeBranchId ? "this branch's" : "all"} overseas POs (PHP equivalent)</p>
             </div>
             <p className="text-2xl font-semibold text-primary tabular-nums">{peso(notReceivedPhpTotal)}</p>
           </div>
