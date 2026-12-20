@@ -1898,7 +1898,10 @@ export default function OverseasPurchaseOrdersPage() {
       <Dialog open={!!viewPO} onOpenChange={() => setViewPO(null)}>
         {/* Full screen on a phone: the product list is the point of this view,
             and in a floating box it needed sideways swiping to read. */}
-        <DialogContent className="sm:max-w-5xl h-[100dvh] max-h-[100dvh] rounded-none p-4 sm:h-auto sm:max-h-[90vh] sm:rounded-lg sm:p-6 overflow-y-auto">
+        <DialogContent className="flex flex-col gap-0 overflow-hidden sm:max-w-5xl h-[100dvh] max-h-[100dvh] rounded-none p-0 sm:h-auto sm:max-h-[90vh] sm:rounded-lg">
+          {/* The order's details stay put at the top; only the products and
+              what follows scroll beneath them. */}
+          <div className="shrink-0 space-y-3 border-b px-4 pb-3 pt-4 sm:px-6 sm:pt-6">
           <DialogHeader className="text-left">
             <DialogTitle className="text-lg flex flex-wrap items-center gap-2 pr-6">
               PO {docNo(viewPO?.po_number)}
@@ -1907,8 +1910,8 @@ export default function OverseasPurchaseOrdersPage() {
             </DialogTitle>
           </DialogHeader>
           {viewPO && (
-            <div className="space-y-4 pt-1">
-              <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
+            <>
+              <div className="grid grid-cols-3 gap-x-3 gap-y-2 text-sm sm:grid-cols-5">
                 <div><div className="text-xs text-muted-foreground">Supplier</div><div className="font-medium">{viewPO.overseas_suppliers?.name || "—"}</div></div>
                 <div><div className="text-xs text-muted-foreground">Ordered</div><div className="font-medium">{viewPO.order_date ? new Date(viewPO.order_date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—"}</div></div>
                 <div>
@@ -1956,13 +1959,6 @@ export default function OverseasPurchaseOrdersPage() {
                   </Button>
                 )}
               </div>
-              {viewPO.notes && (
-                <div className="rounded-lg border bg-muted/40 p-3">
-                  <p className="text-xs font-medium text-muted-foreground">Notes</p>
-                  {/* Kept as typed: these are usually short lists a line each. */}
-                  <p className="mt-1 whitespace-pre-wrap text-sm">{viewPO.notes}</p>
-                </div>
-              )}
               {(() => {
                 const ordered = viewItems.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
                 const received = viewItems.reduce((sum, item) => sum + Number(item.received_quantity || 0), 0);
@@ -1975,15 +1971,27 @@ export default function OverseasPurchaseOrdersPage() {
                       ["Received", received],
                       ["To come", remaining],
                     ].map(([label, value]) => (
-                      <div key={label as string} className="px-2 py-2.5">
-                        <div className="text-xs text-muted-foreground">{label}</div>
-                        <div className="text-lg font-semibold tabular-nums">{value}</div>
+                      <div key={label as string} className="px-2 py-1.5">
+                        <div className="text-[11px] text-muted-foreground">{label}</div>
+                        <div className="text-base font-semibold tabular-nums">{value}</div>
                       </div>
                     ))}
                   </div>
                 );
               })()}
+            </>
+          )}
+          </div>
 
+          {viewPO && (
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6 sm:pb-6">
+              {viewPO.notes && (
+                <div className="rounded-lg border bg-muted/40 p-3">
+                  <p className="text-xs font-medium text-muted-foreground">Notes</p>
+                  {/* Kept as typed: these are usually short lists a line each. */}
+                  <p className="mt-1 whitespace-pre-wrap text-sm">{viewPO.notes}</p>
+                </div>
+              )}
               <div className="rounded-lg border bg-card">
                 <div className="border-b px-4 py-3">
                   <h3 className="text-sm font-semibold">Products</h3>
