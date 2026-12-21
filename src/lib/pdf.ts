@@ -22,7 +22,10 @@ export interface DocumentData {
     name: string;
     sku?: string;
     quantity: number;
+    /** Price before any discount. */
     unitPrice: number | null;
+    /** The line's discount as saved: "10%" or pesos off each unit ("50"). */
+    discount?: string;
     total: number | null;
   }[];
   totalAmount: number;
@@ -231,18 +234,27 @@ export function generateDocumentPDF(data: DocumentData, logo?: DocumentLogo | nu
   // Note: SKU is intentionally omitted from purchase orders per business preference
   // Pale teal header, no vertical lines or zebra rows: only a light rule
   // under each row. Money cells are drawn by hand so the peso sign gets its bars.
-  const moneyCols = new Set([2, 3]);
+  // A Discount column only when some line has one. A percent is printed as
+  // typed; pesos off are drawn like the other amounts.
+  const hasDiscount = data.items.some((i) => i.discount);
+  const amountCol = hasDiscount ? 4 : 3;
+  const moneyCols = new Set(hasDiscount ? [2, 3, 4] : [2, 3]);
   const cellMoney = new WeakMap<object, string>();
   autoTable(doc, {
     startY: y,
     margin: { left: ml, right: mr },
-    head: [["Qty", "Description", "Unit price", "Amount"]],
-    body: data.items.map((item) => [
-      qty(item.quantity),
-      item.name,
-      item.unitPrice == null ? "" : moneyText(item.unitPrice, currencySymbol),
-      item.total == null ? "" : moneyText(item.total, currencySymbol),
-    ]),
+    head: [hasDiscount ? ["Qty", "Description", "Unit price", "Discount", "Amount"] : ["Qty", "Description", "Unit price", "Amount"]],
+    body: data.items.map((item) => {
+      const d = item.discount?.trim() || "";
+      const disc = !d ? "" : d.endsWith("%") ? d : moneyText(Number(d), currencySymbol);
+      return [
+        qty(item.quantity),
+        item.name,
+        item.unitPrice == null ? "" : moneyText(item.unitPrice, currencySymbol),
+        ...(hasDiscount ? [disc] : []),
+        item.total == null ? "" : moneyText(item.total, currencySymbol),
+      ];
+    }),
     headStyles: {
       fillColor: PALE,
       textColor: TEAL,
@@ -256,18 +268,26 @@ export function generateDocumentPDF(data: DocumentData, logo?: DocumentLogo | nu
       textColor: INK,
       valign: "middle",
     },
-    columnStyles: {
-      0: { cellWidth: 20, halign: "right" },
-      1: { cellWidth: "auto" },
-      2: { cellWidth: 32, halign: "right" },
-      3: { cellWidth: 34, halign: "right", fontStyle: "bold" },
-    },
+    columnStyles: hasDiscount
+      ? {
+          0: { cellWidth: 18, halign: "right" },
+          1: { cellWidth: "auto" },
+          2: { cellWidth: 30, halign: "right" },
+          3: { cellWidth: 24, halign: "right" },
+          4: { cellWidth: 34, halign: "right", fontStyle: "bold" },
+        }
+      : {
+          0: { cellWidth: 20, halign: "right" },
+          1: { cellWidth: "auto" },
+          2: { cellWidth: 32, halign: "right" },
+          3: { cellWidth: 34, halign: "right", fontStyle: "bold" },
+        },
     didParseCell: (h) => {
       if (h.section === "head" && h.column.index !== 1) h.cell.styles.halign = "right";
     },
     willDrawCell: (h) => {
       // Keep the text for drawAmount; autotable must not print it too.
-      if (h.section === "body" && moneyCols.has(h.column.index) && currencySymbol === PESO) {
+      if (h.section === "body" && moneyCols.has(h.column.index) && currencySymbol === PESO && !h.cell.text.join("").endsWith("%")) {
         cellMoney.set(h.cell, h.cell.text.join(""));
         h.cell.text = [];
       }
@@ -277,7 +297,7 @@ export function generateDocumentPDF(data: DocumentData, logo?: DocumentLogo | nu
       const money = cellMoney.get(h.cell);
       if (money) {
         const n = Number(money.slice(1).replace(/,/g, ""));
-        doc.setFont("helvetica", h.column.index === 3 ? "bold" : "normal");
+        doc.setFont("helvetica", h.column.index === amountCol ? "bold" : "normal");
         doc.setFontSize(9);
         const baseline = h.cell.y + h.cell.height / 2 + 9 * 0.3528 * 0.36;
         drawAmount(doc, n, currencySymbol, h.cell.x + h.cell.width - 4, baseline, INK);
@@ -299,9 +319,19 @@ export function generateDocumentPDF(data: DocumentData, logo?: DocumentLogo | nu
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(...GRY);
+  // With discounts, the subtotal is before them and a Discount row takes them off.
+  const listSum = data.items.reduce((sum, i) => sum + (Number(i.quantity) || 0) * (i.unitPrice ?? 0), 0);
+  const discountSum = hasDiscount ? Math.round((listSum - data.totalAmount) * 100) / 100 : 0;
   doc.text("Subtotal", totLabelX, y);
-  drawAmount(doc, data.totalAmount, currencySymbol, totValX - 3, y, INK);
+  drawAmount(doc, discountSum > 0 ? listSum : data.totalAmount, currencySymbol, totValX - 3, y, INK);
   y += 7;
+  if (discountSum > 0) {
+    doc.setTextColor(...GRY);
+    doc.text("Discount", totLabelX, y);
+    drawAmount(doc, discountSum, currencySymbol, totValX - 3, y, INK);
+    doc.text("-", totValX - 3 - doc.getTextWidth(moneyText(discountSum, currencySymbol)) - 2.5, y);
+    y += 7;
+  }
 
   // The total is the first thing the eye should find: pale teal, larger, teal figure.
   doc.setFillColor(...PALE);

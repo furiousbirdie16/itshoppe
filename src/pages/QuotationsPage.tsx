@@ -53,6 +53,8 @@ import { useBranch } from "@/contexts/BranchContext";
 import { BranchScope } from "@/components/BranchScope";
 import { docNo } from "@/lib/doc-number";
 import { DateRangeFilter } from "@/components/DateRangeFilter";
+import { DiscountInput } from "@/components/DiscountInput";
+import { discountColumns, discountText, loadDiscount, netPrice, parseDiscount, type DiscountMode } from "@/lib/line-discount";
 
 interface LineItem {
   item_id: string; item_name: string; quantity: string; unit_price: string; variation_id: string | null;
@@ -63,6 +65,9 @@ interface LineItem {
   savedPrice?: boolean;
   /** Where the line's price came from, shown under the line. */
   priceSource?: PriceSource;
+  /** The discount box: blank, a percent, or pesos off each unit. */
+  discount?: string;
+  discountMode?: DiscountMode;
 }
 
 const priceAsString = (p: number | null): string => (p == null ? "" : String(p));
@@ -255,7 +260,13 @@ export default function QuotationsPage() {
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["quotations"] }); setSelectedIds(new Set()); toast.success(`Deleted ${selectedIds.size} quotations`); },
   });
 
-  const lineTotal = (l: LineItem) => parseQty(l.quantity) * parsePrice(l.unit_price);
+  // The price each unit is sold at, after the line's discount.
+  const lineNet = (l: LineItem) => netPrice(parsePrice(l.unit_price), l.discount ?? "", l.discountMode ?? "pct");
+  const lineTotal = (l: LineItem) => parseQty(l.quantity) * lineNet(l);
+  const lineRow = (l: LineItem) => ({
+    unit_price: lineNet(l),
+    ...discountColumns(parsePrice(l.unit_price), l.discount ?? "", l.discountMode ?? "pct"),
+  });
 
   const openPreview = async (listed: any) => {
     // Read the saved copy: the list may still hold the one from before an edit.
@@ -284,11 +295,13 @@ export default function QuotationsPage() {
       items: lineItems.map((li: any) => {
         const up = Number(li.unit_price);
         const hasPrice = li.unit_price != null && up > 0;
+        const { price } = loadDiscount(li);
         return {
           name: li.item_variations?.name || li.item_name || li.items?.name || "—",
           sku: li.item_variations?.sku || li.items?.sku,
           quantity: li.quantity,
-          unitPrice: hasPrice ? up : null,
+          unitPrice: hasPrice || li.discount ? price : null,
+          discount: li.discount || undefined,
           total: hasPrice ? li.quantity * up : null,
         };
       }),
@@ -323,9 +336,16 @@ export default function QuotationsPage() {
             item_id: li.item_id || "",
             item_name: li.item_name || li.items?.name || "",
             quantity: String(li.quantity),
-            unit_price: Number(li.unit_price) > 0 ? String(Number(li.unit_price)) : "",
-            savedPrice: Number(li.unit_price) > 0,
-            priceSource: Number(li.unit_price) > 0 ? ("saved" as const) : undefined,
+            ...(() => {
+              const d = loadDiscount(li);
+              return {
+                unit_price: d.price > 0 ? String(d.price) : "",
+                savedPrice: d.price > 0,
+                priceSource: d.price > 0 ? ("saved" as const) : undefined,
+                discount: d.value,
+                discountMode: d.mode,
+              };
+            })(),
             variation_id: li.variation_id || null,
           }))
         : [{ item_id: "", item_name: "", quantity: "", unit_price: "", variation_id: null }]
@@ -364,6 +384,8 @@ export default function QuotationsPage() {
       // Checked here too, so a quote never turns into an invoice that cannot be saved.
       const whole = wholeQtyError(name, q, needsWholeQty(l, allVariations as any[]));
       if (whole) throw new Error(whole);
+      const disc = parseDiscount(l.discount ?? "", l.discountMode ?? "pct", parsePrice(l.unit_price));
+      if (disc.error) throw new Error(`"${name}": ${disc.error}`);
     }
     return saved;
   };
@@ -380,7 +402,7 @@ export default function QuotationsPage() {
       if (!quotationBranchId) throw new Error("Pick which branch this quotation is for.");
       payload.branch_id = quotationBranchId;
       const q = await createQuotation(payload);
-      await createQuotationItems(saved.map(l => ({ quotation_id: q.id, item_id: l.item_id || null, item_name: l.item_name || null, quantity: parseQty(l.quantity), unit_price: parsePrice(l.unit_price), variation_id: l.variation_id || null })));
+      await createQuotationItems(saved.map(l => ({ quotation_id: q.id, item_id: l.item_id || null, item_name: l.item_name || null, quantity: parseQty(l.quantity), ...lineRow(l), variation_id: l.variation_id || null })));
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["quotations"] }); setCreateOpen(false); toast.success("Quotation created"); resetForm(); },
     onError: (e: any) => toast.error(e.message),
@@ -394,7 +416,7 @@ export default function QuotationsPage() {
       payload.total_amount = lines.reduce((s, l) => s + lineTotal(l), 0);
       await updateQuotation(editId, payload);
       await deleteQuotationItems(editId);
-      await createQuotationItems(saved.map(l => ({ quotation_id: editId, item_id: l.item_id || null, item_name: l.item_name || null, quantity: parseQty(l.quantity), unit_price: parsePrice(l.unit_price), variation_id: l.variation_id || null })));
+      await createQuotationItems(saved.map(l => ({ quotation_id: editId, item_id: l.item_id || null, item_name: l.item_name || null, quantity: parseQty(l.quantity), ...lineRow(l), variation_id: l.variation_id || null })));
     },
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["quotations"] }); setCreateOpen(false); setEditId(null); toast.success("Quotation updated"); resetForm(); },
     onError: (e: any) => toast.error(e.message),
@@ -599,6 +621,8 @@ export default function QuotationsPage() {
                 "SKU": (li: any) => li.items?.sku || li.item_variations?.sku || "",
                 "Variation": (li: any) => li.item_variations?.name || "",
                 "Quantity": (li: any) => Number(li.quantity || 0),
+                "Price Before Discount": (li: any) => loadDiscount(li).price,
+                "Discount": (li: any) => discountText(li.discount, (n) => n.toFixed(2)),
                 "Unit Price": (li: any) => Number(li.unit_price || 0),
                 "Line Total": (li: any) => Number(li.quantity || 0) * Number(li.unit_price || 0),
               },
@@ -781,7 +805,7 @@ export default function QuotationsPage() {
                   const selectedItem = items.find(i => i.id === line.item_id);
                   return (
                     <div key={idx} {...dragLines.rowProps(idx)} className={cn("border rounded-md p-2 sm:border-0 sm:p-0 sm:py-1", dragLines.rowClass(idx))}>
-                      <div className="grid grid-cols-1 sm:grid-cols-[36px_1fr_84px_112px_96px] sm:items-center gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-[36px_1fr_84px_112px_96px_96px] sm:items-center gap-2">
                         {/* A number makes it possible to say "move line 3 up". */}
                         <DragHandle index={idx} {...dragLines.handleProps(idx)} className="sm:justify-end" />
                         <ItemSearch
@@ -806,9 +830,14 @@ export default function QuotationsPage() {
                           placeholder="Search item or variation..."
                           allowCustom
                         />
-                        <div className="grid grid-cols-[1fr_1fr_auto] gap-2 sm:contents">
+                        <div className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2 sm:contents">
                           <Input type="number" inputMode="decimal" step="any" min={0} value={line.quantity} onChange={e => updateLine(idx, "quantity", e.target.value)} className="h-9 text-sm numeric-field" placeholder="Qty" />
                           <Input type="number" inputMode="decimal" step="any" min={0} value={line.unit_price} onChange={e => setLines(lines.map((l, i) => i === idx ? { ...l, unit_price: e.target.value, priceSource: e.target.value === "" ? undefined : "manual" } : l))} className="h-9 text-sm numeric-field" placeholder="Price" />
+                          <DiscountInput
+                            value={line.discount ?? ""} mode={line.discountMode ?? "pct"}
+                            invalid={!!parseDiscount(line.discount ?? "", line.discountMode ?? "pct", parsePrice(line.unit_price)).error}
+                            onChange={(v, m) => setLines(lines.map((l, i) => i === idx ? { ...l, discount: v, discountMode: m } : l))}
+                          />
                           <div className="flex items-center gap-0.5">
                             <Button variant="ghost" size="icon" onClick={() => setLines(moveItem(lines, idx, idx - 1))} disabled={idx === 0} className="h-9 w-7" title="Move up"><ArrowUp className="h-3.5 w-3.5" /></Button>
                             <Button variant="ghost" size="icon" onClick={() => setLines(moveItem(lines, idx, idx + 1))} disabled={idx === lines.length - 1} className="h-9 w-7" title="Move down"><ArrowDown className="h-3.5 w-3.5" /></Button>
@@ -820,7 +849,9 @@ export default function QuotationsPage() {
                           rather than only in the total at the bottom. */}
                       {lineTotal(line) > 0 && (
                         <p className="mt-1 text-[11px] text-muted-foreground text-right tabular-nums">
-                          {parseQty(line.quantity)} × {peso(parsePrice(line.unit_price))} = <span className="font-medium text-foreground">{peso(lineTotal(line))}</span>
+                          {parseQty(line.quantity)} × {peso(lineNet(line))}
+                          {lineNet(line) !== parsePrice(line.unit_price) && <> ({peso(parsePrice(line.unit_price))} less {discountText((line.discountMode ?? "pct") === "pct" ? `${line.discount}%` : line.discount, peso)})</>}
+                          {" "}= <span className="font-medium text-foreground">{peso(lineTotal(line))}</span>
                         </p>
                       )}
                       {line.priceSource && parsePrice(line.unit_price) > 0 && (
@@ -856,7 +887,7 @@ export default function QuotationsPage() {
                           variationId={line.variation_id}
                           standardPrice={Number(selectedItem.selling_price)}
                           costPrice={Number(selectedItem.cost_price)}
-                          currentPrice={parsePrice(line.unit_price)}
+                          currentPrice={lineNet(line)}
                         />
                       )}
                     </div>
@@ -940,7 +971,14 @@ export default function QuotationsPage() {
                      <TableCell className="tabular-nums text-xs text-primary font-medium">{(qi as any).item_variations?.sku || qi.items?.sku || "—"}</TableCell>
                      <TableCell className="text-sm font-medium">{(qi as any).item_variations?.name || (qi as any).item_name || qi.items?.name || "—"}</TableCell>
                     <TableCell className="text-sm">{qi.quantity}</TableCell>
-                    <TableCell className="text-sm text-right">{peso(Number(qi.unit_price))}</TableCell>
+                    <TableCell className="text-sm text-right">
+                      {peso(Number(qi.unit_price))}
+                      {(qi as any).discount && (
+                        <div className="text-[11px] text-muted-foreground whitespace-nowrap">
+                          <s>{peso(loadDiscount(qi as any).price)}</s> less {discountText((qi as any).discount, peso)}
+                        </div>
+                      )}
+                    </TableCell>
                     {isAdmin && (
                       <TableCell className="text-sm text-right tabular-nums text-muted-foreground">
                         {lineCosts === undefined ? "…" : unitCost == null ? "—" : peso(unitCost)}

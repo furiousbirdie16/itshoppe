@@ -156,6 +156,10 @@ export interface QuotationItem {
   quantity: number;
   unit_price: number;
   variation_id: string | null;
+  /** Price before the line's discount; set only on a discounted line. */
+  list_price?: number | null;
+  /** The discount as typed: "10%" or pesos off each unit ("50"). */
+  discount?: string | null;
   items?: Item;
   item_variations?: ItemVariation;
 }
@@ -186,6 +190,10 @@ export interface InvoiceItem {
   quantity: number;
   unit_price: number;
   variation_id: string | null;
+  /** Price before the line's discount; set only on a discounted line. */
+  list_price?: number | null;
+  /** The discount as typed: "10%" or pesos off each unit ("50"). */
+  discount?: string | null;
   items?: Item;
   item_variations?: ItemVariation;
 }

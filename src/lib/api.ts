@@ -917,6 +917,8 @@ export const convertQuotationToInvoice = async (quotationId: string) => {
         quantity: qi.quantity,
         unit_price: qi.unit_price,
         variation_id: qi.variation_id,
+        // A discounted line keeps its price before discount and the discount.
+        ...(qi.discount ? { list_price: qi.list_price, discount: qi.discount } : {}),
       }))
     );
   }
