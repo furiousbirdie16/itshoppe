@@ -100,6 +100,10 @@ export interface ReceiptCostRow {
 export async function applyReceiptCosts(poId: string, rows: ReceiptCostRow[]): Promise<number> {
   if (rows.length === 0) return 0;
   const { data, error } = await db.rpc("apply_receipt_costs", { _po_id: poId, _rows: rows });
+  // PGRST202 / 42883: the function was never added to this database.
+  if (error && (error.code === "PGRST202" || error.code === "42883" || /schema cache|does not exist/i.test(error.message || ""))) {
+    throw new Error("the database is missing its cost-update function. Run supabase/migrations/20261206000000_po_receipt_costs.sql in the Supabase SQL Editor, then receive again or set the cost on the item.");
+  }
   if (error) throw error;
   return Number(data || 0);
 }

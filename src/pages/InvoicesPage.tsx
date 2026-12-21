@@ -926,9 +926,11 @@ export default function InvoicesPage() {
       );
       if (shortages.length === 0) return true;
       const verb = action === "ship" ? "shipped" : action === "reserve" ? "reserved" : "marked as paid";
+      // Say which branch was counted: it is the invoice's, not always the one in the top bar.
+      const checked = branches.find((b) => b.id === (branchId ?? activeBranchId));
       setShortageNotice({
         title: "Not enough stock",
-        description: `This invoice can't be ${verb}: ${shortages.length === 1 ? "1 product is" : `${shortages.length} products are`} lacking in the store. Transfer from the warehouse, restock, or edit the invoice to the quantity available.`,
+        description: `This invoice can't be ${verb}: ${shortages.length === 1 ? "1 product is" : `${shortages.length} products are`} lacking in the ${checked ? `${checked.branch_name} ` : ""}store. Transfer from the warehouse, restock, or edit the invoice to the quantity available.`,
         shortages,
       });
       return false;
