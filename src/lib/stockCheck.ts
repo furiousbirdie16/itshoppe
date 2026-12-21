@@ -10,6 +10,9 @@ export interface StockCheckLine {
 export interface Shortage {
   itemId: string;
   name: string;
+  sku?: string | null;
+  /** In the warehouse, in the same units, when only the store was counted: what a transfer could bring over. */
+  inWarehouse?: number;
   available: number; // base units available at store
   needed: number;   // base units required by this line(s)
   shortBy: number;  // needed - available (>0)
@@ -61,7 +64,7 @@ export const checkStoreStock = async (
   const [{ data: items }, { data: variations }, { data: branchStock }] = await Promise.all([
     (supabase as any)
       .from("items")
-      .select("id, name, base_unit, units_per_stock")
+      .select("id, name, sku, base_unit, units_per_stock")
       .in("id", itemIds),
     variationIds.length > 0
       ? (supabase as any)
@@ -145,6 +148,8 @@ export const checkStoreStock = async (
       shortages.push({
         itemId,
         name: it.name,
+        sku: it.sku ?? null,
+        ...(opts.includeWarehouse ? {} : { inWarehouse: Number(bs?.wh || 0) * perStock }),
         available,
         needed,
         shortBy: needed - available,

@@ -13,6 +13,7 @@ import { usePermissions } from "@/lib/permissions";
 import { DocumentPreview } from "@/components/DocumentPreview";
 import type { DocumentData } from "@/lib/pdf";
 import { docNo } from "@/lib/doc-number";
+import { discountText, loadDiscount } from "@/lib/line-discount";
 
 interface Props {
   invoiceId: string | null;
@@ -80,8 +81,13 @@ export default function InvoiceDetailsDialog({
   const inv: any = data?.invoice;
   const items: any[] = data?.items || [];
 
+  // Before the lines' discounts; the discount row shows what they took off.
   const subtotal = useMemo(
-    () => items.reduce((s, li) => s + Number(li.quantity || 0) * Number(li.unit_price || 0), 0),
+    () => items.reduce((s, li) => s + Number(li.quantity || 0) * loadDiscount(li).price, 0),
+    [items]
+  );
+  const discountTotal = useMemo(
+    () => items.reduce((s, li) => s + Number(li.quantity || 0) * (loadDiscount(li).price - Number(li.unit_price || 0)), 0),
     [items]
   );
   const grandTotal = Number(inv?.total_amount ?? subtotal);
@@ -116,7 +122,8 @@ export default function InvoiceDetailsDialog({
             name: li.item_variations?.name || li.item_name || li.items?.name || "—",
             sku: li.item_variations?.sku || li.items?.sku,
             quantity: li.quantity,
-            unitPrice: hasPrice ? up : null,
+            unitPrice: hasPrice || li.discount ? loadDiscount(li).price : null,
+            discount: li.discount || undefined,
             total: hasPrice ? li.quantity * up : null,
           };
         }),
@@ -215,8 +222,8 @@ export default function InvoiceDetailsDialog({
                             {li.item_variations?.name || li.item_name || li.items?.name || "—"}
                           </TableCell>
                           <TableCell className="text-sm text-right tabular-nums">{li.quantity}</TableCell>
-                          <TableCell className="text-sm text-right tabular-nums">{up > 0 ? peso(up) : "—"}</TableCell>
-                          <TableCell className="text-sm text-right tabular-nums text-muted-foreground">—</TableCell>
+                          <TableCell className="text-sm text-right tabular-nums">{up > 0 || li.discount ? peso(loadDiscount(li).price) : "—"}</TableCell>
+                          <TableCell className="text-sm text-right tabular-nums text-muted-foreground">{discountText(li.discount, peso) || "—"}</TableCell>
                           <TableCell className="text-sm text-right tabular-nums font-medium">{up > 0 ? peso(lineTotal) : "—"}</TableCell>
                         </TableRow>
                       );
@@ -229,7 +236,7 @@ export default function InvoiceDetailsDialog({
               <div className="flex justify-end">
                 <div className="w-full sm:max-w-xs space-y-1.5 text-sm rounded-lg border bg-card p-3">
                   <Row label="Subtotal" value={peso(subtotal)} />
-                  <Row label="Discount" value="—" muted />
+                  <Row label="Discount" value={discountTotal > 0.004 ? `− ${peso(discountTotal)}` : "—"} muted={discountTotal <= 0.004} />
                   <Row label="VAT" value="—" muted />
                   <Row label="Shipping" value="—" muted />
                   <div className="border-t pt-1.5 mt-1.5">

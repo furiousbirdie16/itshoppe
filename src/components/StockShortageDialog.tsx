@@ -41,7 +41,12 @@ export function StockShortageDialog({ notice, onClose }: { notice: ShortageNotic
             {notice?.shortages.map((s) => (
               <div key={s.itemId} className="grid grid-cols-[minmax(0,1fr)_64px_80px_72px] items-center gap-2 px-3 py-2">
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-medium">{s.name}</div>
+                  {/* The whole name and SKU: two products can start alike. */}
+                  <div className="break-words text-sm font-medium leading-snug">{s.name}</div>
+                  {s.sku && <div className="text-[11px] text-muted-foreground">{s.sku}</div>}
+                  {!!s.inWarehouse && s.inWarehouse > 0 && (
+                    <div className="text-[11px] text-amber-700 dark:text-amber-400">{fmt(s.inWarehouse)} in the warehouse: transfer to the store</div>
+                  )}
                   {s.split && (
                     <div className="text-[11px] text-muted-foreground">
                       store {fmt(s.split.store)} · warehouse {fmt(s.split.warehouse)}

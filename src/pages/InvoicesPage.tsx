@@ -25,6 +25,8 @@ import { CustomerSearchWithCreate } from "@/components/CustomerSearchWithCreate"
 import { ResellerSelect } from "@/components/ResellerSelect";
 import { toast } from "sonner";
 import { DocumentPreview } from "@/components/DocumentPreview";
+import { DiscountInput } from "@/components/DiscountInput";
+import { discountColumns, discountText, loadDiscount, netPrice, parseDiscount, type DiscountMode } from "@/lib/line-discount";
 import type { DocumentData } from "@/lib/pdf";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -67,7 +69,17 @@ interface LineItem {
   savedPrice?: boolean;
   /** Where the line's price came from, shown under the line. */
   priceSource?: PriceSource;
+  /** The discount box: blank, a percent, or pesos off each unit. */
+  discount?: string;
+  discountMode?: DiscountMode;
 }
+
+// The price each unit is sold at, after the line's discount.
+const lineNet = (l: LineItem) => netPrice(parsePrice(l.unit_price), l.discount ?? "", l.discountMode ?? "pct");
+const lineRow = (l: LineItem) => ({
+  unit_price: lineNet(l),
+  ...discountColumns(parsePrice(l.unit_price), l.discount ?? "", l.discountMode ?? "pct"),
+});
 
 const priceAsNumber = (p: number | null): number | "" => p ?? "";
 
@@ -505,11 +517,13 @@ export default function InvoicesPage() {
       items: lineItems.map((li: any) => {
         const up = Number(li.unit_price);
         const hasPrice = li.unit_price != null && up > 0;
+        const { price } = loadDiscount(li);
         return {
           name: li.item_variations?.name || li.item_name || li.items?.name || "—",
           sku: li.item_variations?.sku || li.items?.sku,
           quantity: li.quantity,
-          unitPrice: hasPrice ? up : null,
+          unitPrice: hasPrice || li.discount ? price : null,
+          discount: li.discount || undefined,
           total: hasPrice ? li.quantity * up : null,
         };
       }),
@@ -547,9 +561,16 @@ export default function InvoicesPage() {
             item_id: li.item_id || "",
             item_name: li.item_name || li.items?.name || "",
             quantity: li.quantity,
-            unit_price: Number(li.unit_price) > 0 ? Number(li.unit_price) : "" as const,
-            savedPrice: Number(li.unit_price) > 0,
-            priceSource: Number(li.unit_price) > 0 ? ("saved" as const) : undefined,
+            ...(() => {
+              const d = loadDiscount(li);
+              return {
+                unit_price: d.price > 0 ? d.price : "" as const,
+                savedPrice: d.price > 0,
+                priceSource: d.price > 0 ? ("saved" as const) : undefined,
+                discount: d.value,
+                discountMode: d.mode,
+              };
+            })(),
             variation_id: li.variation_id || null,
           }))
         : [{ item_id: "", item_name: "", quantity: "", unit_price: "", variation_id: null }]
@@ -567,6 +588,8 @@ export default function InvoicesPage() {
       if (q <= 0) throw new Error(`"${name}" must have a quantity greater than 0`);
       const whole = wholeQtyError(name, q, needsWholeQty(l, allVariations as any[]));
       if (whole) throw new Error(whole);
+      const disc = parseDiscount(l.discount ?? "", l.discountMode ?? "pct", parsePrice(l.unit_price));
+      if (disc.error) throw new Error(`"${name}": ${disc.error}`);
     }
     return saved;
   };
@@ -576,10 +599,10 @@ export default function InvoicesPage() {
   const createMut = useMutation({
     mutationFn: async () => {
       const saved = validateLines();
-      const total = Math.round(saved.reduce((s, l) => s + parseQty(l.quantity) * parsePrice(l.unit_price), 0) * 100) / 100;
+      const total = Math.round(saved.reduce((s, l) => s + parseQty(l.quantity) * lineNet(l), 0) * 100) / 100;
       if (!invoiceBranchId) throw new Error("Pick which branch this invoice is for.");
       const inv = await createInvoice({ invoice_number: await generateInvoiceNumber(), customer_id: form.customer_id || null, invoice_date: form.invoice_date || today(), notes: form.notes, due_date: form.due_date || null, total_amount: total, sales_agent: form.sales_agent, branch_id: invoiceBranchId, ...(form.reseller_id ? { reseller_id: form.reseller_id } : {}) } as any);
-      await createInvoiceItems(saved.map(l => ({ invoice_id: inv.id, item_id: l.item_id || null, item_name: l.item_name || null, quantity: parseQty(l.quantity), unit_price: parsePrice(l.unit_price), variation_id: l.variation_id || null })));
+      await createInvoiceItems(saved.map(l => ({ invoice_id: inv.id, item_id: l.item_id || null, item_name: l.item_name || null, quantity: parseQty(l.quantity), ...lineRow(l), variation_id: l.variation_id || null })));
       return inv;
     },
     onSuccess: (inv: any) => {
@@ -602,7 +625,7 @@ export default function InvoicesPage() {
     mutationFn: async () => {
       if (!editId) return;
       const saved = validateLines();
-      const total = Math.round(saved.reduce((s, l) => s + parseQty(l.quantity) * parsePrice(l.unit_price), 0) * 100) / 100;
+      const total = Math.round(saved.reduce((s, l) => s + parseQty(l.quantity) * lineNet(l), 0) * 100) / 100;
       await updateInvoice(editId, {
         customer_id: form.customer_id || null, invoice_date: form.invoice_date || today(), notes: form.notes, due_date: form.due_date || null, total_amount: total, sales_agent: form.sales_agent,
         // Only written when there is or was one, so invoices still save on a
@@ -610,7 +633,7 @@ export default function InvoicesPage() {
         ...(form.reseller_id || originalResellerId.current ? { reseller_id: form.reseller_id } : {}),
       } as any);
       await deleteInvoiceItems(editId);
-      await createInvoiceItems(saved.map(l => ({ invoice_id: editId, item_id: l.item_id || null, item_name: l.item_name || null, quantity: parseQty(l.quantity), unit_price: parsePrice(l.unit_price), variation_id: l.variation_id || null })));
+      await createInvoiceItems(saved.map(l => ({ invoice_id: editId, item_id: l.item_id || null, item_name: l.item_name || null, quantity: parseQty(l.quantity), ...lineRow(l), variation_id: l.variation_id || null })));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
@@ -903,9 +926,11 @@ export default function InvoicesPage() {
       );
       if (shortages.length === 0) return true;
       const verb = action === "ship" ? "shipped" : action === "reserve" ? "reserved" : "marked as paid";
+      // Say which branch was counted: it is the invoice's, not always the one in the top bar.
+      const checked = branches.find((b) => b.id === (branchId ?? activeBranchId));
       setShortageNotice({
         title: "Not enough stock",
-        description: `This invoice can't be ${verb}: ${shortages.length === 1 ? "1 product is" : `${shortages.length} products are`} lacking in the store. Transfer from the warehouse, restock, or edit the invoice to the quantity available.`,
+        description: `This invoice can't be ${verb}: ${shortages.length === 1 ? "1 product is" : `${shortages.length} products are`} lacking in the ${checked ? `${checked.branch_name} ` : ""}store. Transfer from the warehouse, restock, or edit the invoice to the quantity available.`,
         shortages,
       });
       return false;
@@ -1086,6 +1111,8 @@ export default function InvoicesPage() {
                 "SKU": (li: any) => li.item_variations?.sku || li.items?.sku || "",
                 "Variation": (li: any) => li.item_variations?.name || "",
                 "Quantity": (li: any) => Number(li.quantity || 0),
+                "Price Before Discount": (li: any) => loadDiscount(li).price,
+                "Discount": (li: any) => discountText(li.discount, (n) => n.toFixed(2)),
                 "Unit Price": (li: any) => Number(li.unit_price || 0),
                 "Line Total": (li: any) => Number(li.quantity || 0) * Number(li.unit_price || 0),
               },
@@ -1332,7 +1359,7 @@ export default function InvoicesPage() {
                   const selectedItem = items.find(i => i.id === line.item_id);
                   return (
                     <div key={idx} {...dragLines.rowProps(idx)} className={cn("border rounded-md p-2 sm:border-0 sm:p-0 sm:py-1", dragLines.rowClass(idx))}>
-                      <div className="grid grid-cols-1 sm:grid-cols-[36px_1fr_84px_112px_96px] sm:items-center gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-[36px_1fr_84px_112px_96px_96px] sm:items-center gap-2">
                         {/* A number makes it possible to say "move line 3 up". */}
                         <DragHandle index={idx} {...dragLines.handleProps(idx)} className="sm:justify-end" />
                         <ItemSearch
@@ -1357,9 +1384,14 @@ export default function InvoicesPage() {
                           placeholder="Search item or variation..."
                           allowCustom
                         />
-                        <div className="grid grid-cols-[1fr_1fr_auto] gap-2 sm:contents">
+                        <div className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2 sm:contents">
                           <Input type="number" inputMode="decimal" step="any" min={0} value={line.quantity} onChange={e => updateLine(idx, "quantity", e.target.value)} className="h-9 text-sm numeric-field" placeholder="Qty" />
                           <Input type="number" inputMode="decimal" step="any" min={0} value={line.unit_price} onChange={e => { const v = e.target.value; setLines(lines.map((l, i) => i === idx ? { ...l, unit_price: v, priceSource: v === "" ? undefined : "manual" } : l)); }} className="h-9 text-sm numeric-field" placeholder="Price" />
+                          <DiscountInput
+                            value={line.discount ?? ""} mode={line.discountMode ?? "pct"}
+                            invalid={!!parseDiscount(line.discount ?? "", line.discountMode ?? "pct", parsePrice(line.unit_price)).error}
+                            onChange={(v, m) => setLines(lines.map((l, i) => i === idx ? { ...l, discount: v, discountMode: m } : l))}
+                          />
                           <div className="flex items-center gap-0.5">
                             <Button variant="ghost" size="icon" onClick={() => setLines(moveItem(lines, idx, idx - 1))} disabled={idx === 0} className="h-9 w-7" title="Move up"><ArrowUp className="h-3.5 w-3.5" /></Button>
                             <Button variant="ghost" size="icon" onClick={() => setLines(moveItem(lines, idx, idx + 1))} disabled={idx === lines.length - 1} className="h-9 w-7" title="Move down"><ArrowDown className="h-3.5 w-3.5" /></Button>
@@ -1371,7 +1403,9 @@ export default function InvoicesPage() {
                           rather than only in the total at the bottom. */}
                       {Number(line.quantity) > 0 && Number(line.unit_price) > 0 && (
                         <p className="mt-1 text-[11px] text-muted-foreground text-right tabular-nums">
-                          {Number(line.quantity)} × {peso(Number(line.unit_price))} = <span className="font-medium text-foreground">{peso(Number(line.quantity) * Number(line.unit_price))}</span>
+                          {Number(line.quantity)} × {peso(lineNet(line))}
+                          {lineNet(line) !== parsePrice(line.unit_price) && <> ({peso(parsePrice(line.unit_price))} less {discountText((line.discountMode ?? "pct") === "pct" ? `${line.discount}%` : line.discount, peso)})</>}
+                          {" "}= <span className="font-medium text-foreground">{peso(parseQty(line.quantity) * lineNet(line))}</span>
                         </p>
                       )}
                       {line.priceSource && Number(line.unit_price) > 0 && (
@@ -1400,7 +1434,7 @@ export default function InvoicesPage() {
                       {selectedItem && Number(line.unit_price) > 0 && (() => {
                         const variation = line.variation_id ? (allVariations as any[]).find((v) => v.id === line.variation_id) : null;
                         const dp = dealerPriceOf(selectedItem, variation);
-                        const band = priceBand(Number(line.unit_price), dp);
+                        const band = priceBand(lineNet(line), dp);
                         if (!dp || band === "N" || !band) return null;
                         return (
                           <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1 ml-1">
@@ -1420,7 +1454,7 @@ export default function InvoicesPage() {
                           variationId={line.variation_id}
                           standardPrice={Number(selectedItem.selling_price)}
                           costPrice={Number(selectedItem.cost_price)}
-                          currentPrice={Number(line.unit_price) || 0}
+                          currentPrice={lineNet(line)}
                         />
                       )}
                     </div>
@@ -1429,7 +1463,7 @@ export default function InvoicesPage() {
               </div>
               <Button variant="outline" size="sm" onClick={lineAdder.add} className="mt-2 h-8 w-full border-dashed text-xs text-muted-foreground"><Plus className="h-3 w-3 mr-1" /> Add Item</Button>
               <div className="flex justify-end mt-3 pt-3 border-t">
-                <span className="text-sm font-semibold">Total: {peso(lines.reduce((s, l) => s + Number(l.quantity || 0) * (Number(l.unit_price) || 0), 0))}</span>
+                <span className="text-sm font-semibold">Total: {peso(lines.reduce((s, l) => s + parseQty(l.quantity) * lineNet(l), 0))}</span>
               </div>
             </div>
             {hasMissingPrice && (
@@ -1516,7 +1550,14 @@ export default function InvoicesPage() {
                        <TableCell className="tabular-nums text-xs text-primary font-medium">{(ii as any).item_variations?.sku || ii.items?.sku || "—"}</TableCell>
                        <TableCell className="text-sm font-medium">{(ii as any).item_variations?.name || (ii as any).item_name || ii.items?.name || "—"}</TableCell>
                       <TableCell className="text-sm">{ii.quantity}</TableCell>
-                      <TableCell className="text-sm text-right">{peso(Number(ii.unit_price))}</TableCell>
+                      <TableCell className="text-sm text-right">
+                        {peso(Number(ii.unit_price))}
+                        {(ii as any).discount && (
+                          <div className="text-[11px] text-muted-foreground whitespace-nowrap">
+                            <s>{peso(loadDiscount(ii as any).price)}</s> less {discountText((ii as any).discount, peso)}
+                          </div>
+                        )}
+                      </TableCell>
                       {isAdmin && (
                         <TableCell className="text-sm text-right text-muted-foreground">
                           <InvoiceCostCell fin={fin} invoiceId={viewInv!} />

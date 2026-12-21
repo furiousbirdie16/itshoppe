@@ -809,6 +809,8 @@ export type Database = {
           invoice_id: string
           item_id: string | null
           item_name: string | null
+          list_price: number | null
+          discount: string | null
           quantity: number
           unit_price: number
           variation_id: string | null
@@ -818,6 +820,8 @@ export type Database = {
           invoice_id: string
           item_id?: string | null
           item_name?: string | null
+          list_price?: number | null
+          discount?: string | null
           quantity?: number
           unit_price?: number
           variation_id?: string | null
@@ -827,6 +831,8 @@ export type Database = {
           invoice_id?: string
           item_id?: string | null
           item_name?: string | null
+          list_price?: number | null
+          discount?: string | null
           quantity?: number
           unit_price?: number
           variation_id?: string | null
@@ -2264,6 +2270,8 @@ export type Database = {
           id: string
           item_id: string | null
           item_name: string | null
+          list_price: number | null
+          discount: string | null
           quantity: number
           quotation_id: string
           unit_price: number
@@ -2273,6 +2281,8 @@ export type Database = {
           id?: string
           item_id?: string | null
           item_name?: string | null
+          list_price?: number | null
+          discount?: string | null
           quantity?: number
           quotation_id: string
           unit_price?: number
@@ -2282,6 +2292,8 @@ export type Database = {
           id?: string
           item_id?: string | null
           item_name?: string | null
+          list_price?: number | null
+          discount?: string | null
           quantity?: number
           quotation_id?: string
           unit_price?: number
