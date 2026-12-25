@@ -11,14 +11,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { StatusBadge } from "@/components/StatusBadge";
 import { InvoiceMobileCard } from "@/components/InvoiceMobileCard";
-import { Plus, Trash2, ArrowUp, ArrowDown, Eye, CheckCircle, DollarSign, Receipt, FileDown, Undo2, Pencil, Filter, Search, Check, ChevronsUpDown, BookmarkPlus, Truck, XCircle, ArrowRightCircle, X, ShieldAlert, UserCog, AlertTriangle } from "lucide-react";
+import { Plus, Trash2, ArrowUp, ArrowDown, Eye, CheckCircle, DollarSign, Receipt, FileDown, Undo2, Pencil, Search, BookmarkPlus, Truck, XCircle, ArrowRightCircle, X, ShieldAlert, UserCog, AlertTriangle } from "lucide-react";
 import ExportButton from "@/components/ExportButton";
 import { ItemSearch } from "@/components/ItemSearch";
 import { CustomerSearchWithCreate } from "@/components/CustomerSearchWithCreate";
@@ -57,7 +55,8 @@ import { paymentReferenceUrls } from "@/lib/payment-references";
 import { docNo } from "@/lib/doc-number";
 import { dealerPriceOf, dp2Of, priceBand } from "@/lib/commission";
 import { searchMatches } from "@/lib/search";
-import { DateRangeFilter } from "@/components/DateRangeFilter";
+import { InsightsPeriodPicker } from "@/components/InsightsPeriodPicker";
+import { periodRange, type Period } from "@/lib/insights-period";
 
 interface LineItem {
   // Kept as typed while editing ("2." must survive a keystroke); parsed on save.
@@ -125,15 +124,15 @@ export default function InvoicesPage() {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
   // Filters
-  const [filterDateFrom, setFilterDateFrom] = useState("");
-  const [filterDateTo, setFilterDateTo] = useState("");
-  const [filterCustomer, setFilterCustomer] = useState("all");
+  const [period, setPeriod] = useState<Period>({ kind: "all" });
+  // All Time is no limit at all, so an invoice dated ahead still shows.
+  const [filterDateFrom, filterDateTo] = useMemo(() => {
+    if (period.kind === "all") return ["", ""];
+    const { from, to } = periodRange(period);
+    return [format(from, "yyyy-MM-dd"), format(to, "yyyy-MM-dd")];
+  }, [period]);
   const [filterAgent, setFilterAgent] = useState("all");
-  /** "all", "direct", "via" (any reseller), or one reseller's id. */
-  const [filterSource, setFilterSource] = useState("all");
-  const [filterStatus, setFilterStatus] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [showFilters, setShowFilters] = useState(false);
 
   const { data: invoices = [] } = useQuery({ queryKey: ["invoices", activeBranchId], queryFn: () => getInvoices(activeBranchId) });
   const { data: customers = [] } = useQuery({ queryKey: ["customers"], queryFn: getCustomers });
@@ -211,9 +210,8 @@ export default function InvoicesPage() {
     onError: (e: any) => toast.error(e.message),
   });
 
-  // Base set with date + search applied; per-filter "available options" further
-  // restrict by the OTHER active filters so each dropdown only lists values
-  // that would actually return results.
+  // Date and search applied. The agent list is drawn from this, so it only
+  // offers agents who would return something.
   const dateSearchFiltered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return invoices.filter((inv: any) => {
@@ -228,47 +226,18 @@ export default function InvoicesPage() {
     });
   }, [invoices, filterDateFrom, filterDateTo, searchQuery, customerNameById]);
 
-  const filteredWithoutCustomer = useMemo(() => dateSearchFiltered.filter((inv: any) => {
-    if (filterAgent !== "all" && (inv.sales_agent || "") !== filterAgent) return false;
-    if (filterStatus !== "all" && inv.status !== filterStatus) return false;
-    if (filterSource === "direct" && inv.reseller_id) return false;
-    if (filterSource === "via" && !inv.reseller_id) return false;
-    if (!["all", "direct", "via"].includes(filterSource) && inv.reseller_id !== filterSource) return false;
-    return true;
-  }), [dateSearchFiltered, filterAgent, filterStatus, filterSource]);
-
-  const availableCustomers = useMemo(() => {
-    const ids = new Set<string>();
-    for (const inv of filteredWithoutCustomer) if (inv.customer_id) ids.add(inv.customer_id);
-    return customers.filter(c => ids.has(c.id));
-  }, [filteredWithoutCustomer, customers]);
-
   const availableAgents = useMemo(() => {
     const names = new Set<string>();
-    for (const inv of dateSearchFiltered) {
-      if (filterCustomer !== "all" && inv.customer_id !== filterCustomer) continue;
-      if (filterStatus !== "all" && inv.status !== filterStatus) continue;
-      if (inv.sales_agent) names.add(inv.sales_agent);
-    }
-    return salesAgents.filter((a: any) => names.has(a.name));
-  }, [dateSearchFiltered, salesAgents, filterCustomer, filterStatus]);
+    for (const inv of dateSearchFiltered) if (inv.sales_agent) names.add(inv.sales_agent);
+    // The chosen agent stays listed with nothing to show, or the box would go
+    // blank while still filtering.
+    return salesAgents.filter((a: any) => names.has(a.name) || a.name === filterAgent);
+  }, [dateSearchFiltered, salesAgents, filterAgent]);
 
-  const availableStatuses = useMemo(() => {
-    const set = new Set<string>();
-    for (const inv of dateSearchFiltered) {
-      if (filterCustomer !== "all" && inv.customer_id !== filterCustomer) continue;
-      if (filterAgent !== "all" && (inv.sales_agent || "") !== filterAgent) continue;
-      if (inv.status) set.add(inv.status);
-    }
-    return set;
-  }, [dateSearchFiltered, filterCustomer, filterAgent]);
-
-  const filtered = useMemo(() => {
-    if (filterCustomer === "all") return filteredWithoutCustomer;
-    return filteredWithoutCustomer.filter((inv: any) => inv.customer_id === filterCustomer);
-  }, [filteredWithoutCustomer, filterCustomer]);
-
-  const [customerFilterOpen, setCustomerFilterOpen] = useState(false);
+  const filtered = useMemo(
+    () => filterAgent === "all" ? dateSearchFiltered : dateSearchFiltered.filter((inv: any) => (inv.sales_agent || "") === filterAgent),
+    [dateSearchFiltered, filterAgent],
+  );
 
   // Quick filter buckets for the new Reserved workflow.
   // - reserved: order placed, stock allocated, not paid, not shipped
@@ -276,7 +245,7 @@ export default function InvoicesPage() {
   // - awaiting_payment: shipped/confirmed but not yet paid (red)
   // - not_shipped: paid but not yet shipped/picked up (blue)
   // - completed: paid AND shipped
-  // Cancelled has no tab: those are under All, or the Status filter.
+  // Cancelled has no tab: those are under All.
   const { data: missingSerials = {} } = useQuery({
     queryKey: ["invoices-missing-serials"],
     queryFn: getInvoicesMissingSerials,
@@ -334,7 +303,7 @@ export default function InvoicesPage() {
   // on page four of a search you just replaced would be disorienting.
   useEffect(() => {
     setVisibleCount(PAGE);
-  }, [searchQuery, filterCustomer, filterAgent, filterStatus, filterSource, filterDateFrom, filterDateTo, quickFilter, activeBranchId]);
+  }, [searchQuery, filterAgent, filterDateFrom, filterDateTo, quickFilter, activeBranchId]);
   const sortedInvoices = useMemo(() => sortedAll.slice(0, visibleCount), [sortedAll, visibleCount]);
   const hiddenCount = sortedAll.length - sortedInvoices.length;
 
@@ -903,7 +872,6 @@ export default function InvoicesPage() {
     setLines(newLines);
   };
   const removeLine = (idx: number) => setLines(lines.filter((_, i) => i !== idx));
-  const clearFilters = () => { setFilterDateFrom(""); setFilterDateTo(""); setFilterCustomer("all"); setFilterAgent("all"); setFilterStatus("all"); };
 
   const [shortageNotice, setShortageNotice] = useState<ShortageNotice | null>(null);
   /**
@@ -1086,9 +1054,13 @@ export default function InvoicesPage() {
               className="h-9 pl-8 text-sm w-[260px]"
             />
           </div>
-          <Button variant="outline" size="sm" onClick={() => setShowFilters(!showFilters)} className="rounded-lg h-9 px-3 text-sm">
-            <Filter className="h-4 w-4 mr-1.5" /> Filters
-          </Button>
+          <Select value={filterAgent} onValueChange={setFilterAgent}>
+            <SelectTrigger className="h-9 w-44 rounded-lg text-sm" aria-label="Sales agent"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Agents ({availableAgents.length})</SelectItem>
+              {availableAgents.map((a: any) => <SelectItem key={a.id} value={a.name}>{a.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
           <ExportButton
             data={filtered}
             columns={{
@@ -1125,6 +1097,8 @@ export default function InvoicesPage() {
         </div>
       </div>
 
+      <InsightsPeriodPicker value={period} onChange={setPeriod} />
+
       {/* One row that scrolls sideways on a phone, instead of wrapping into three. */}
       <div className="flex gap-1 overflow-x-auto rounded-lg border bg-card p-0.5 sm:flex-wrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {([
@@ -1149,103 +1123,6 @@ export default function InvoicesPage() {
           </button>
         ))}
       </div>
-
-
-      {showFilters && (
-        <div className="filter-bar">
-          <div className="space-y-1 sm:w-64">
-            <Label className="text-xs font-medium">Date</Label>
-            <DateRangeFilter
-              from={filterDateFrom}
-              to={filterDateTo}
-              onChange={(f, t) => { setFilterDateFrom(f); setFilterDateTo(t); }}
-            />
-          </div>
-          <div className="space-y-1">
-            <Label className="text-xs font-medium">Customer</Label>
-            <Popover open={customerFilterOpen} onOpenChange={setCustomerFilterOpen}>
-              <PopoverTrigger asChild>
-                <Button variant="outline" role="combobox" className="h-9 sm:h-8 sm:w-44 text-sm justify-between font-normal">
-                  <span className="truncate">
-                    {filterCustomer === "all"
-                      ? `All Customers (${availableCustomers.length})`
-                      : (customers.find(c => c.id === filterCustomer)?.name || "Select")}
-                  </span>
-                  <ChevronsUpDown className="h-3.5 w-3.5 opacity-50 shrink-0" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-64 p-0" align="start">
-                <Command>
-                  <CommandInput placeholder="Search customer..." className="h-9" />
-                  <CommandList>
-                    <CommandEmpty>No customers found</CommandEmpty>
-                    <CommandGroup>
-                      <CommandItem value="all" onSelect={() => { setFilterCustomer("all"); setCustomerFilterOpen(false); }}>
-                        <Check className={cn("mr-2 h-4 w-4", filterCustomer === "all" ? "opacity-100" : "opacity-0")} />
-                        All Customers ({availableCustomers.length})
-                      </CommandItem>
-                      {availableCustomers.map(c => (
-                        <CommandItem key={c.id} value={c.name} onSelect={() => { setFilterCustomer(c.id); setCustomerFilterOpen(false); }}>
-                          <Check className={cn("mr-2 h-4 w-4", filterCustomer === c.id ? "opacity-100" : "opacity-0")} />
-                          {c.name}
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  </CommandList>
-                </Command>
-              </PopoverContent>
-            </Popover>
-          </div>
-          <div className="space-y-1">
-            <Label className="text-xs font-medium">Sales Agent</Label>
-            <Select value={filterAgent} onValueChange={setFilterAgent}>
-              <SelectTrigger className="h-9 sm:h-8 sm:w-44 text-sm"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Agents ({availableAgents.length})</SelectItem>
-                {availableAgents.map((a: any) => <SelectItem key={a.id} value={a.name}>{a.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          {resellers.length > 0 && (
-            <div className="space-y-1">
-              <Label className="text-xs font-medium">Source</Label>
-              <Select value={filterSource} onValueChange={setFilterSource}>
-                <SelectTrigger className="h-9 sm:h-8 sm:w-44 text-sm"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All sources</SelectItem>
-                  <SelectItem value="direct">Direct (sales agent)</SelectItem>
-                  <SelectItem value="via">Via any reseller</SelectItem>
-                  {resellers.map((r) => <SelectItem key={r.id} value={r.id}>Via {r.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-          <div className="space-y-1">
-            <Label className="text-xs font-medium">Status</Label>
-            <Select value={filterStatus} onValueChange={setFilterStatus}>
-              <SelectTrigger className="h-9 sm:h-8 sm:w-40 text-sm"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Statuses</SelectItem>
-                {([
-                  { v: "draft", l: "Draft" },
-                  { v: "reserved", l: "Reserved" },
-                  { v: "confirmed", l: "Shipped (legacy)" },
-                  { v: "shipped", l: "Shipped, not paid" },
-                  { v: "paid", l: "Paid, not shipped" },
-                  { v: "completed", l: "Completed" },
-                  { v: "cancelled", l: "Cancelled" },
-                  { v: "unpaid", l: "Unpaid" },
-                ] as const).filter(s => availableStatuses.has(s.v)).map(s => (
-                  <SelectItem key={s.v} value={s.v}>{s.l}</SelectItem>
-                ))}
-
-              </SelectContent>
-            </Select>
-          </div>
-          <Button variant="ghost" size="sm" onClick={clearFilters} className="h-8 text-xs">Clear</Button>
-        </div>
-      )}
-
 
       <Dialog open={createOpen} onOpenChange={handleClose}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">

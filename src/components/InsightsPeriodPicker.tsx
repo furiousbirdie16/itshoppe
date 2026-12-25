@@ -1,5 +1,5 @@
 /**
- * The date period for Business Insights, laid out like Shopee's Shop
+ * The date period for Business Insights and Invoices, laid out like Shopee's Shop
  * Performance: the period in words on top, then a row of choices that
  * scrolls sideways on a phone. By Day, By Week and By Month open a calendar
  * to pick which one.
