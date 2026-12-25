@@ -43,6 +43,9 @@ interface ManualForm {
 /** Who owes a manual receivable: the typed name, or the customer it was linked to before names were typed. */
 const manualName = (m: { person_name?: string | null; customers?: { name?: string | null } | null }): string => m.person_name || m.customers?.name || "";
 
+/** The "Where did the money go?" choice that marks it paid without touching any account. */
+const OTHER_ACCOUNT = "other";
+
 const emptyManualForm: ManualForm = { person_name: "", description: "", amount: "", due_date: "", notes: "" };
 
 export default function PendingPaymentsPage() {
@@ -229,14 +232,14 @@ export default function PendingPaymentsPage() {
 
   const markPaidMut = useMutation({
     mutationFn: ({ id, accountId }: { id: string; accountId: string }) =>
-      markManualReceivablePaid(id, accountId || null),
+      markManualReceivablePaid(id, accountId === OTHER_ACCOUNT ? null : accountId),
     onSuccess: (_res, vars) => {
       refreshMoney();
       setPayTarget(null);
       const account = accountOptions.find((a) => a.id === vars.accountId);
       // Paid rows leave the list, so an undo has to be offered here or the
       // wrong account cannot be corrected.
-      toast.success(account ? `Collected into ${account.name}` : "Marked as paid", {
+      toast.success(account ? `Collected into ${account.name}` : "Marked as paid. No account was changed.", {
         action: { label: "Undo", onClick: () => undoPaidMut.mutate(vars.id) },
       });
     },
@@ -673,10 +676,13 @@ export default function PendingPaymentsPage() {
                     {bankOptions.map((a) => (
                       <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
                     ))}
+                    <SelectItem value={OTHER_ACCOUNT}>Other (no account)</SelectItem>
                   </SelectContent>
                 </Select>
                 <p className="text-[11px] text-muted-foreground">
-                  {peso(Number(payTarget.amount || 0))} is recorded as money in on this account.
+                  {payAccountId === OTHER_ACCOUNT
+                    ? "Marked as paid only. No bank or cash balance changes."
+                    : `${peso(Number(payTarget.amount || 0))} is recorded as money in on this account.`}
                 </p>
               </div>
             </div>

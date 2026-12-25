@@ -28,7 +28,7 @@ const statusStyles: Record<string, string> = {
 };
 
 const invoiceLabels: Record<string, string> = {
-  draft: "not shipped",
+  draft: "draft",
   confirmed: "shipped, not paid",
   paid: "paid, not shipped",
   shipped: "shipped, not paid",

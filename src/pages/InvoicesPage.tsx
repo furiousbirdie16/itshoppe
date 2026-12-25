@@ -272,11 +272,11 @@ export default function InvoicesPage() {
 
   // Quick filter buckets for the new Reserved workflow.
   // - reserved: order placed, stock allocated, not paid, not shipped
-  // - not_shipped: legacy draft (no stock deduction yet)
+  // - draft: no stock deduction yet
   // - awaiting_payment: shipped/confirmed but not yet paid (red)
-  // - awaiting_shipment: paid but not yet shipped/picked up (blue)
+  // - not_shipped: paid but not yet shipped/picked up (blue)
   // - completed: paid AND shipped
-  // - cancelled: cancelled — excluded from sales reporting
+  // Cancelled has no tab: those are under All, or the Status filter.
   const { data: missingSerials = {} } = useQuery({
     queryKey: ["invoices-missing-serials"],
     queryFn: getInvoicesMissingSerials,
@@ -288,17 +288,16 @@ export default function InvoicesPage() {
   const [serialsOnly, setSerialsOnly] = useState(false);
 
   const [quickFilter, setQuickFilter] = useState<
-    "all" | "reserved" | "not_shipped" | "awaiting_payment" | "awaiting_shipment" | "completed" | "cancelled"
+    "all" | "reserved" | "draft" | "awaiting_payment" | "not_shipped" | "completed"
   >("all");
   const statusBuckets: Record<string, typeof quickFilter> = {
-    draft: "not_shipped",
+    draft: "draft",
     reserved: "reserved",
     confirmed: "awaiting_payment", // legacy: shipped, not paid
     shipped: "awaiting_payment",
     unpaid: "awaiting_payment",
-    paid: "awaiting_shipment", // paid, pending shipment/pickup
+    paid: "not_shipped", // paid, pending shipment/pickup
     completed: "completed",
-    cancelled: "cancelled",
   };
   const quickFiltered = useMemo(() => {
     let rows = quickFilter === "all" ? filtered : filtered.filter((inv: any) => statusBuckets[inv.status] === quickFilter);
@@ -306,7 +305,7 @@ export default function InvoicesPage() {
     return rows;
   }, [filtered, quickFilter, serialsOnly, missingSerials]);
   const bucketCounts = useMemo(() => {
-    const c = { reserved: 0, not_shipped: 0, awaiting_payment: 0, awaiting_shipment: 0, completed: 0, cancelled: 0 } as Record<string, number>;
+    const c = { reserved: 0, draft: 0, awaiting_payment: 0, not_shipped: 0, completed: 0 } as Record<string, number>;
     for (const inv of filtered as any[]) {
       const b = statusBuckets[inv.status];
       if (b && b !== "all") c[b]++;
@@ -1052,11 +1051,11 @@ export default function InvoicesPage() {
                     entityLabel="invoices"
                     fields={[
                       { key: "status", label: "Status", type: "select", options: [
-                        { value: "draft", label: "Not Shipped" },
+                        { value: "draft", label: "Draft" },
                         { value: "reserved", label: "Reserved" },
                         { value: "confirmed", label: "Shipped (legacy)" },
                         { value: "shipped", label: "Shipped" },
-                        { value: "paid", label: "Paid (pending shipment)" },
+                        { value: "paid", label: "Paid, not shipped" },
                         { value: "completed", label: "Completed" },
                         { value: "cancelled", label: "Cancelled" },
                         { value: "unpaid", label: "Unpaid" },
@@ -1131,11 +1130,10 @@ export default function InvoicesPage() {
         {([
           { key: "all", label: `All (${filtered.length})` },
           { key: "reserved", label: `Reserved (${bucketCounts.reserved})` },
-          { key: "not_shipped", label: `Not Shipped (${bucketCounts.not_shipped})` },
+          { key: "draft", label: `Draft (${bucketCounts.draft})` },
           { key: "awaiting_payment", label: `Awaiting Payment (${bucketCounts.awaiting_payment})` },
-          { key: "awaiting_shipment", label: `Paid · Pending Ship (${bucketCounts.awaiting_shipment})` },
+          { key: "not_shipped", label: `Not Shipped (${bucketCounts.not_shipped})` },
           { key: "completed", label: `Completed (${bucketCounts.completed})` },
-          { key: "cancelled", label: `Cancelled (${bucketCounts.cancelled})` },
         ] as const).map((b) => (
           <button
             key={b.key}
@@ -1229,11 +1227,11 @@ export default function InvoicesPage() {
               <SelectContent>
                 <SelectItem value="all">All Statuses</SelectItem>
                 {([
-                  { v: "draft", l: "Not Shipped" },
+                  { v: "draft", l: "Draft" },
                   { v: "reserved", l: "Reserved" },
                   { v: "confirmed", l: "Shipped (legacy)" },
                   { v: "shipped", l: "Shipped, not paid" },
-                  { v: "paid", l: "Paid, pending ship" },
+                  { v: "paid", l: "Paid, not shipped" },
                   { v: "completed", l: "Completed" },
                   { v: "cancelled", l: "Cancelled" },
                   { v: "unpaid", l: "Unpaid" },
