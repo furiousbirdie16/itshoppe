@@ -2226,9 +2226,11 @@ export const saveOverseasPOLines = async (poId: string, lines: OverseasPOLineInp
 // Receive an Overseas PO partially: only the line items + quantities specified are added to stock.
 // itemsToReceive: list of { poItemId, itemId (nullable for custom), quantity }
 // Custom (non-inventory) lines can also be marked received but won't touch stock.
+// Lines forEveron don't either: the database adds their value to a receivable
+// from Everon as they are marked received (20261225000000_receive_for_everon.sql).
 export const receiveOverseasPO = async (
   poId: string,
-  itemsToReceive: { poItemId: string; itemId: string | null; quantity: number; location?: "warehouse" | "store" }[],
+  itemsToReceive: { poItemId: string; itemId: string | null; quantity: number; location?: "warehouse" | "store"; forEveron?: boolean }[],
   receivedDate?: string,
   branchOverride?: string | null,
 ) => {
@@ -2243,21 +2245,40 @@ export const receiveOverseasPO = async (
     await logActivity("changed_overseas_po_branch", "overseas_purchase_order", poId, { from: originalBranchId, to: branchOverride });
   }
 
-  for (const item of itemsToReceive) {
+  // Everon's lines first: they can be refused, and nothing should have gone
+  // into stock by then.
+  const ordered = [...itemsToReceive].sort((a, b) => Number(!!b.forEveron) - Number(!!a.forEveron));
+  for (const item of ordered) {
     if (item.quantity <= 0) continue;
 
     const { data: poItem } = await from("overseas_purchase_order_items")
-      .select("received_quantity, quantity")
+      .select("*")
       .eq("id", item.poItemId)
       .single();
     const prevReceived = ((poItem as any)?.received_quantity || 0);
-    const ordered = ((poItem as any)?.quantity || 0);
-    const newReceived = Math.min(prevReceived + item.quantity, ordered);
-    await from("overseas_purchase_order_items")
-      .update({ received_quantity: newReceived, received_date: rcvDate })
+    const orderedQty = ((poItem as any)?.quantity || 0);
+    const newReceived = Math.min(prevReceived + item.quantity, orderedQty);
+    const wasForEveron = !!(poItem as any)?.for_everon;
+    if (prevReceived > 0 && wasForEveron !== !!item.forEveron) {
+      throw new Error(`Part of "${(poItem as any)?.item_name || "this line"}" was already received ${wasForEveron ? "for Everon" : "into stock"}. Undo that first to change it.`);
+    }
+    const { error: rcvError } = await from("overseas_purchase_order_items")
+      .update({
+        received_quantity: newReceived,
+        received_date: rcvDate,
+        // Only named when it matters, so receiving into stock still works on a
+        // database without the column.
+        ...(wasForEveron !== !!item.forEveron ? { for_everon: !!item.forEveron } : {}),
+      })
       .eq("id", item.poItemId);
+    if (rcvError) {
+      if (item.forEveron && /for_everon/.test(rcvError.message || "")) {
+        throw new Error("Receiving for Everon isn't set up in the database yet. Run its SQL first. Nothing was received.");
+      }
+      throw rcvError;
+    }
 
-    if (item.itemId) {
+    if (item.itemId && !item.forEveron) {
       const location = item.location || "warehouse";
       const result = await applyBranchStockRpc({
         itemId: item.itemId,
@@ -2352,7 +2373,12 @@ export const unreceiveOverseasPO = async (
     .in("reference_type", ["overseas_purchase_order", "overseas_purchase_order_undo"]);
   const stockLeft = overseasPoStockLeft((history as any[]) || [], poBranchId);
 
-  for (const item of itemsToUnreceive) {
+  // Everon's lines first, as in receiving: undoing one Everon has paid for is refused.
+  const { data: flags } = await from("overseas_purchase_order_items").select("*").eq("po_id", poId);
+  const forEveron = new Set(((flags as any[]) || []).filter((l) => l.for_everon).map((l) => String(l.id)));
+  const ordered = [...itemsToUnreceive].sort((a, b) => Number(forEveron.has(b.poItemId)) - Number(forEveron.has(a.poItemId)));
+
+  for (const item of ordered) {
     if (item.quantity <= 0) continue;
     const { data: poItem } = await from("overseas_purchase_order_items")
       .select("received_quantity")
@@ -2363,8 +2389,10 @@ export const unreceiveOverseasPO = async (
     if (undoQty <= 0) continue;
     // With no stock history at all for this PO (received before movements
     // were logged), fall back to deducting the full quantity, as before.
-    const stockQty = !item.itemId ? 0 : stockLeft ? Math.min(undoQty, Math.max(0, stockLeft.get(item.itemId) ?? 0)) : undoQty;
-    if (item.itemId && stockLeft) stockLeft.set(item.itemId, (stockLeft.get(item.itemId) ?? 0) - stockQty);
+    // Goods for Everon never went into stock.
+    const intoStock = !!item.itemId && !forEveron.has(item.poItemId);
+    const stockQty = !intoStock ? 0 : stockLeft ? Math.min(undoQty, Math.max(0, stockLeft.get(item.itemId) ?? 0)) : undoQty;
+    if (intoStock && stockLeft) stockLeft.set(item.itemId, (stockLeft.get(item.itemId) ?? 0) - stockQty);
 
     if (item.itemId && poBranchId && stockQty > 0) {
       // Read current branch stock
@@ -2430,9 +2458,10 @@ export const unreceiveOverseasPO = async (
     }
 
     const newReceived = currentReceived - undoQty;
-    await from("overseas_purchase_order_items")
+    const { error: undoError } = await from("overseas_purchase_order_items")
       .update({ received_quantity: newReceived, received_date: newReceived === 0 ? null : undefined })
       .eq("id", item.poItemId);
+    if (undoError) throw undoError;
   }
 
   const { data: allItems } = await from("overseas_purchase_order_items")

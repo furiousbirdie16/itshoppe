@@ -276,6 +276,8 @@ export interface OverseasPurchaseOrderItem {
   received_date: string | null;
   unit_cost: number;
   item_id: string | null;
+  /** Received for Everon: not in stock here, owed by Everon instead. */
+  for_everon?: boolean;
   created_at: string;
   items?: Item;
 }

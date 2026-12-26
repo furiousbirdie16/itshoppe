@@ -115,6 +115,12 @@ export async function applyLandedCosts(poId: string, rows: LandedCostRow[]): Pro
   return Number(data || 0);
 }
 
+/** Cargo on goods for Everon: kept to send to Everon, with no cost here changed. */
+export async function recordEveronCargo(poId: string, rows: { item_id: string; units: number; landed: number }[]): Promise<void> {
+  const { error } = await db.rpc("record_everon_cargo", { _po_id: poId, _rows: rows });
+  if (error) throw error;
+}
+
 /**
  * Stock and cost of each item: at one branch (the one a shipment is for), or
  * every branch added up with the company cost when no branch is given.

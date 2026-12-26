@@ -37,6 +37,7 @@ export function OverseasPOLinesPanel({ items, currency, isAdmin }: Props) {
                   <td className="px-2 py-1.5">
                     <div className="font-medium">{i.item_name || i.items?.name || "—"}</div>
                     {i.description && <div className="text-[11px] text-muted-foreground">{i.description}</div>}
+                    {i.for_everon && <div className="text-[11px] text-muted-foreground">For Everon</div>}
                   </td>
                   <td className="px-2 py-1.5 text-right tabular-nums">{ordered}</td>
                   <td className={cn(

@@ -28,6 +28,21 @@ export interface EveronPoFields {
   everon_excluded_line_ids?: string[] | null;
 }
 
+/**
+ * Whether a PO line's goods are Everon's. Settled once any of it is received;
+ * until then what was ticked, else Everon's for lines of a PO that went to
+ * Everon, except the ones left out of it.
+ */
+export function lineIsForEveron(
+  po: EveronPoFields | null | undefined,
+  line: { id: string; received_quantity?: number | null; for_everon?: boolean | null },
+  ticked?: boolean,
+): boolean {
+  if (Number(line.received_quantity || 0) > 0) return !!line.for_everon;
+  if (ticked !== undefined) return ticked;
+  return !!line.for_everon || (!!po?.everon_po_number && !(po.everon_excluded_line_ids ?? []).includes(line.id));
+}
+
 export interface EveronPoResult {
   id: string;
   po_number: string;

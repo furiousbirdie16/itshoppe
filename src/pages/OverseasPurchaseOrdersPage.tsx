@@ -19,7 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Plus, Pencil, Trash2, ShoppingCart, Eye, X, PackageCheck, Upload, Search, FileDown, Truck, BadgeDollarSign, HandCoins, ArrowUp, ArrowDown, MapPin, Container, MoreHorizontal, Send } from "lucide-react";
 import { EveronSendDialog } from "@/components/EveronSendDialog";
-import { sendPoToEveron, type EveronPoFields } from "@/lib/everon-po-link";
+import { lineIsForEveron, sendPoToEveron, type EveronPoFields } from "@/lib/everon-po-link";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { moveItem } from "@/lib/reorder";
 import { useDragReorder } from "@/hooks/use-drag-reorder";
@@ -352,6 +352,8 @@ export default function OverseasPurchaseOrdersPage() {
   // Admins confirm cost changes after entering quantities: the second step.
   const [receiveCostRows, setReceiveCostRows] = useState<ReceiptCostRow[] | null>(null);
   const [preparingCosts, setPreparingCosts] = useState(false);
+  /** Lines ticked or unticked as Everon's by hand; the rest follow the PO. */
+  const [receiveForEveron, setReceiveForEveron] = useState<Record<string, boolean>>({});
   const [receiveLocations, setReceiveLocations] = useState<Record<string, "warehouse" | "store">>({});
   const [receiveDate, setReceiveDate] = useState<string>(new Date().toISOString().split("T")[0]);
 
@@ -903,8 +905,15 @@ export default function OverseasPurchaseOrdersPage() {
   };
 
 
+  const receivePo = orders.find((o) => o.id === receiveOpen) as (OverseasPurchaseOrder & EveronPoFields) | undefined;
+  const forEveron = (pi: OverseasPurchaseOrderItem) => lineIsForEveron(receivePo, pi, receiveForEveron[pi.id]);
+  /** What Everon will owe for what is being received now, in pesos. */
+  const everonReceiving = receiveItems.filter(forEveron).reduce(
+    (s, pi) => s + (receiveQtys[pi.id] || 0) * Number(pi.unit_cost || 0), 0,
+  ) * (Number(receivePo?.exchange_rate) || 1);
+
   const receiveMut = useMutation({
-    mutationFn: async (costs: ReceiptCostApiRow[] = []): Promise<{ costCount: number; costError: string | null } | undefined> => {
+    mutationFn: async (costs: ReceiptCostApiRow[] = []): Promise<{ costCount: number; costError: string | null; toEveron: boolean; toStock: boolean } | undefined> => {
       const itemsToReceive = Object.entries(receiveQtys)
         .filter(([, qty]) => qty > 0)
         .map(([poItemId, qty]) => {
@@ -914,6 +923,7 @@ export default function OverseasPurchaseOrdersPage() {
             itemId: pi?.item_id || null,
             quantity: qty,
             location: receiveLocations[poItemId] || "warehouse",
+            forEveron: !!pi && forEveron(pi),
           };
         });
       if (itemsToReceive.length === 0) {
@@ -923,12 +933,13 @@ export default function OverseasPurchaseOrdersPage() {
       const po: any = (orders as any[]).find((o: any) => o.id === receiveOpen);
       const override = isAdmin && receiveBranchId && receiveBranchId !== po?.branch_id ? receiveBranchId : null;
       await receiveOverseasPO(receiveOpen!, itemsToReceive, receiveDate, override);
+      const went = { toEveron: itemsToReceive.some((i) => i.forEveron), toStock: itemsToReceive.some((i) => !i.forEveron) };
       // The stock is in; a cost update that fails must not look like a failed
       // receipt, or it would be received a second time.
       try {
-        return { costCount: await applyReceiptCosts(receiveOpen!, costs), costError: null };
+        return { costCount: await applyReceiptCosts(receiveOpen!, costs), costError: null, ...went };
       } catch (e: any) {
-        return { costCount: 0, costError: e?.message || "unknown error" };
+        return { costCount: 0, costError: e?.message || "unknown error", ...went };
       }
     },
     onSuccess: (res) => {
@@ -943,8 +954,13 @@ export default function OverseasPurchaseOrdersPage() {
       setReceiveQtys({});
       setUndoQtys({});
       setReceiveLocations({});
+      setReceiveForEveron({});
       setReceiveDate(new Date().toISOString().split("T")[0]);
       setReceiveCostRows(null);
+      if (res.toEveron) {
+        queryClient.invalidateQueries({ queryKey: ["manual_receivables"] });
+        queryClient.invalidateQueries({ queryKey: ["finance-summary"] });
+      }
       if (res.costCount > 0) {
         queryClient.invalidateQueries({ queryKey: ["items-with-stock"] });
         queryClient.invalidateQueries({ queryKey: ["item_branch_stock"] });
@@ -952,6 +968,9 @@ export default function OverseasPurchaseOrdersPage() {
         queryClient.invalidateQueries({ queryKey: ["overseas_po_item_costs"] });
       }
       if (res.costError) toast.error(`Items received, but costs were not updated: ${res.costError}`);
+      else if (res.toEveron) toast.success(res.toStock
+        ? "Items received. Everon's were added to Receivables, the rest to stock"
+        : "Received for Everon and added to Receivables");
       else toast.success(res.costCount > 0
         ? `Items received; costs updated for ${res.costCount} item${res.costCount === 1 ? "" : "s"}`
         : "Items received and added to stock");
@@ -968,7 +987,7 @@ export default function OverseasPurchaseOrdersPage() {
     const po: any = (orders as any[]).find((o: any) => o.id === receiveOpen);
     const branch = (receiveBranchId || po?.branch_id || null) as string | null;
     const receivingIds = [...new Set(
-      (receiveItems as any[]).filter((pi) => pi.item_id && (receiveQtys[pi.id] || 0) > 0).map((pi) => pi.item_id as string),
+      (receiveItems as any[]).filter((pi) => pi.item_id && !forEveron(pi) && (receiveQtys[pi.id] || 0) > 0).map((pi) => pi.item_id as string),
     )];
     if (!po || receivingIds.length === 0) { receiveMut.mutate([]); return; }
     setPreparingCosts(true);
@@ -991,7 +1010,8 @@ export default function OverseasPurchaseOrdersPage() {
         };
       }
       const rows = buildReceiptCostRows({
-        lines: (receiveItems as any[]).map((pi) => ({
+        // Everon's goods don't join the stock here, so they don't move its cost.
+        lines: (receiveItems as any[]).filter((pi) => !forEveron(pi)).map((pi) => ({
           itemId: pi.item_id,
           itemName: pi.items?.name || pi.item_name,
           qty: Number(pi.quantity || 0),
@@ -1034,7 +1054,9 @@ export default function OverseasPurchaseOrdersPage() {
       queryClient.invalidateQueries({ queryKey: ["items"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       setUndoQtys({});
-      toast.success("Receipt reversed and inventory deducted");
+      queryClient.invalidateQueries({ queryKey: ["manual_receivables"] });
+      queryClient.invalidateQueries({ queryKey: ["finance-summary"] });
+      toast.success("Receipt reversed");
     },
     onError: (e: any) => toast.error(e.message),
   });
@@ -2216,7 +2238,7 @@ export default function OverseasPurchaseOrdersPage() {
       </Dialog>
 
       {/* Receive Dialog */}
-      <Dialog open={!!receiveOpen} onOpenChange={() => { setReceiveOpen(null); setReceiveQtys({}); setUndoQtys({}); setReceiveLocations({}); setReceiveDate(new Date().toISOString().split("T")[0]); setReceiveCostRows(null); }}>
+      <Dialog open={!!receiveOpen} onOpenChange={() => { setReceiveOpen(null); setReceiveQtys({}); setUndoQtys({}); setReceiveLocations({}); setReceiveForEveron({}); setReceiveDate(new Date().toISOString().split("T")[0]); setReceiveCostRows(null); }}>
         <DialogContent className="max-w-2xl">
           <DialogHeader><DialogTitle className="text-lg">{receiveCostRows ? "Receive · update costs" : "Receive / Undo Items"}</DialogTitle></DialogHeader>
           {receiveCostRows ? (() => {
@@ -2277,7 +2299,7 @@ export default function OverseasPurchaseOrdersPage() {
               Fill Remaining
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">Enter a quantity in <span className="font-medium text-foreground">Receive</span> to add to inventory, or in <span className="font-medium text-foreground">Undo</span> to reverse a prior receipt (deducts inventory). Every action is recorded as an inventory transaction.</p>
+          <p className="text-xs text-muted-foreground">Enter a quantity in <span className="font-medium text-foreground">Receive</span> to add to inventory, or in <span className="font-medium text-foreground">Undo</span> to reverse a prior receipt (deducts inventory). Tick <span className="font-medium text-foreground">For Everon</span> for goods that are Everon's: they stay out of your inventory and go to Receivables instead.</p>
           <div className="grid grid-cols-[1fr_120px_80px_80px] gap-2 px-3 pb-1 text-[10px] font-medium uppercase text-muted-foreground">
             <span>Item</span>
             <span className="text-center">Location</span>
@@ -2294,6 +2316,7 @@ export default function OverseasPurchaseOrdersPage() {
               const isFull = remaining <= 0;
               const receivedQty = Number(pi.received_quantity || 0);
               const location = receiveLocations[pi.id] || "warehouse";
+              const everon = forEveron(pi);
               return (
                 <div key={pi.id} className="grid grid-cols-[1fr_120px_80px_80px] items-center gap-2 p-3 rounded-lg border bg-muted/30">
                   <div className="min-w-0">
@@ -2306,11 +2329,23 @@ export default function OverseasPurchaseOrdersPage() {
                     {pi.received_date && (
                       <p className="text-[10px] text-muted-foreground mt-0.5">Last received: {new Date(pi.received_date).toLocaleDateString("en-US")}</p>
                     )}
+                    <label
+                      className={`mt-1 inline-flex items-center gap-1.5 text-xs ${receivedQty > 0 ? "text-muted-foreground" : "cursor-pointer"}`}
+                      title={receivedQty > 0 ? "Part of this line is already received. Undo that first to change this." : undefined}
+                    >
+                      <Checkbox
+                        className="h-3.5 w-3.5"
+                        checked={everon}
+                        disabled={receivedQty > 0}
+                        onCheckedChange={(v) => setReceiveForEveron({ ...receiveForEveron, [pi.id]: v === true })}
+                      />
+                      For Everon
+                    </label>
                   </div>
                   <Select
                     value={location}
                     onValueChange={(v) => setReceiveLocations({ ...receiveLocations, [pi.id]: v as "warehouse" | "store" })}
-                    disabled={isCustom || isFull}
+                    disabled={isCustom || isFull || everon}
                   >
                     <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -2337,7 +2372,7 @@ export default function OverseasPurchaseOrdersPage() {
                     min={0}
                     max={receivedQty}
                     value={undoQtys[pi.id] || 0}
-                    disabled={receivedQty <= 0 || isCustom}
+                    disabled={receivedQty <= 0 || (isCustom && !everon)}
                     placeholder="0"
                     onChange={(e) => {
                       const v = parseInt(e.target.value);
@@ -2350,6 +2385,11 @@ export default function OverseasPurchaseOrdersPage() {
               );
             })}
           </div>
+          {everonReceiving > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {isAdmin ? <><span className="font-medium text-foreground tabular-nums">{peso(everonReceiving)}</span> will be added to Receivables, owed by Everon.</> : "Everon's items will be added to Receivables."}
+            </p>
+          )}
           <div className="flex gap-2 mt-2">
             <Button onClick={startReceive} disabled={receiveMut.isPending || preparingCosts || Object.values(receiveQtys).every((v) => !v)} className="flex-1 rounded-lg h-9">{preparingCosts ? "Loading costs…" : "Confirm Receipt"}</Button>
             <Button variant="outline" onClick={() => undoMut.mutate()} disabled={undoMut.isPending || Object.values(undoQtys).every((v) => !v)} className="flex-1 rounded-lg h-9 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive">Undo Receipt</Button>

@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getOverseasPOItems } from "@/lib/api";
-import { applyLandedCosts, getMarginTarget, getPoCargo, getPoItemCosts, getStockAndCost, savePoCargo } from "@/lib/landed-cost-api";
+import { applyLandedCosts, getMarginTarget, getPoCargo, getPoItemCosts, getStockAndCost, recordEveronCargo, savePoCargo } from "@/lib/landed-cost-api";
 import { allocateCargo, buildCostReview, type CargoBox } from "@/lib/landed-cost";
 import { peso } from "@/lib/currency";
 import { docNo } from "@/lib/doc-number";
@@ -163,7 +163,7 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
     [cargoLines, cargoAmount, otherCharges, poFees, targetedCharges, ownCbm, boxes, po?.exchange_rate],
   );
 
-  const review = useMemo(() => {
+  const { review, everonReview } = useMemo(() => {
     const items: Record<string, any> = {};
     for (const l of lines as any[]) {
       if (!l.item_id || !l.items) continue;
@@ -174,8 +174,8 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
         stockNow: Number((stock as any)[l.item_id]?.qty || 0),
       };
     }
-    return buildCostReview(
-      (lines as any[]).map((l) => ({
+    const rowsFor = (some: any[]) => buildCostReview(
+      some.map((l) => ({
         lineId: l.id,
         itemId: l.item_id,
         itemName: l.items?.name || l.item_name,
@@ -189,6 +189,14 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
       marginTarget,
       costing,
     );
+    // Everon's goods share the cargo bill but are not in this stock, so its
+    // costs leave them out. An item on both kinds of line is costed as stock.
+    const mine = rowsFor((lines as any[]).filter((l) => !l.for_everon));
+    const mineIds = new Set(mine.map((r) => r.itemId));
+    return {
+      review: mine,
+      everonReview: rowsFor((lines as any[]).filter((l) => l.for_everon)).filter((r) => !mineIds.has(r.itemId)),
+    };
   }, [lines, stock, ownCbm, allocation, marginTarget, costing]);
 
   const persist = () => savePoCargo(poId, {
@@ -232,6 +240,9 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
           // The new cost now holds the whole order at this landed cost.
           costed_units: r.ordered,
         }));
+      if (everonReview.length > 0) {
+        await recordEveronCargo(poId, everonReview.map((r) => ({ item_id: r.itemId, units: r.ordered, landed: r.landed })));
+      }
       return applyLandedCosts(poId, rows);
     },
     onSuccess: (count) => {
@@ -243,7 +254,7 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
       queryClient.invalidateQueries({ queryKey: ["items-with-stock"] });
       queryClient.invalidateQueries({ queryKey: ["item_branch_stock"] });
       queryClient.invalidateQueries({ queryKey: ["item_cost_history"] });
-      toast.success(`Costs updated for ${count} item${count === 1 ? "" : "s"}`);
+      toast.success(count === 0 && everonReview.length > 0 ? "Cargo applied. Your costs were not changed." : `Costs updated for ${count} item${count === 1 ? "" : "s"}`);
       onOpenChange(false);
     },
     onError: (e: any) => toast.error(e.message),
@@ -520,7 +531,7 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
               <Button variant="outline" size="sm" disabled={saveMut.isPending} onClick={() => saveMut.mutate()}>
                 Save
               </Button>
-              <Button size="sm" disabled={review.length === 0} onClick={goReview}>
+              <Button size="sm" disabled={review.length + everonReview.length === 0} onClick={goReview}>
                 Review costs
               </Button>
             </div>
@@ -580,13 +591,18 @@ export function CargoCostDialog({ po, open, onOpenChange }: Props) {
                 ))}
               </TableBody>
             </Table>
+            {everonReview.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                For Everon, so your costs stay as they are: {everonReview.map((r) => r.itemName).join(", ")}.
+              </p>
+            )}
 
             <div className="flex items-center justify-between gap-2">
               <Button variant="ghost" size="sm" onClick={() => setStep("cargo")}>
                 <ArrowLeft className="mr-1 h-3.5 w-3.5" /> Back
               </Button>
-              <Button size="sm" disabled={selected.size === 0 || applyMut.isPending} onClick={() => applyMut.mutate()}>
-                {applyMut.isPending ? "Applying…" : `Apply ${selected.size} cost${selected.size === 1 ? "" : "s"}`}
+              <Button size="sm" disabled={(selected.size === 0 && everonReview.length === 0) || applyMut.isPending} onClick={() => applyMut.mutate()}>
+                {applyMut.isPending ? "Applying…" : selected.size === 0 && everonReview.length > 0 ? "Apply cargo" : `Apply ${selected.size} cost${selected.size === 1 ? "" : "s"}`}
               </Button>
             </div>
           </div>
