@@ -91,6 +91,11 @@
   * {
     @apply border-border;
   }
+  /* Nothing may widen the page past the screen: on a phone that opens it zoomed in. */
+  html,
+  body {
+    overflow-x: clip;
+  }
   body {
     @apply bg-background text-foreground font-sans antialiased;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";

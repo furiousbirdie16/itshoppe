@@ -35,14 +35,15 @@ function HeaderBar() {
   }, [darkMode]);
 
   return (
-    <header className="h-14 flex items-center justify-between border-b-2 border-b-primary px-4 md:px-6 bg-card sticky top-0 z-10">
-      <div className="flex items-center gap-2">
+    // Must fit a 360px phone: wider, and the whole page opens zoomed in.
+    <header className="h-14 flex items-center justify-between gap-1 border-b-2 border-b-primary px-2 sm:px-4 md:px-6 bg-card sticky top-0 z-10">
+      <div className="flex shrink-0 items-center gap-1 sm:gap-2">
         <Button variant="ghost" size="icon" onClick={toggleSidebar} className="h-8 w-8 rounded-lg">
           <Menu className="h-5 w-5" />
         </Button>
         <NavSearch />
       </div>
-      <div className="flex items-center gap-1 sm:gap-2">
+      <div className="flex min-w-0 items-center gap-0.5 sm:gap-2">
         {role === "admin" && (
           <>
             <Button
@@ -82,7 +83,7 @@ function HeaderBar() {
 export function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <SidebarProvider>
-      <div className="min-h-screen flex w-full bg-background">
+      <div className="min-h-screen flex w-full overflow-x-clip bg-background">
         <AppSidebar />
         <div className="flex-1 flex flex-col min-w-0">
           <HeaderBar />
