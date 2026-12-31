@@ -20,14 +20,15 @@ export function BranchSwitcher() {
   const active = branches.find((b) => b.id === activeBranchId);
 
   return (
-    <div className="flex items-center gap-0.5">
+    <div className="flex min-w-0 items-center gap-0.5">
       <Select
         value={value}
         onValueChange={(v) => setActiveBranchId(v === ALL ? null : v)}
       >
         <SelectTrigger
           className={cn(
-            "h-8 w-auto min-w-[140px] gap-1.5 text-xs",
+            // Narrower on a phone; the name is cut short rather than the bar overflowing.
+            "h-8 w-auto min-w-0 max-w-[132px] gap-1.5 text-xs sm:min-w-[140px] sm:max-w-none [&>span]:truncate",
             // Combined mode is flagged by the amber icon alone: a filled amber
             // pill was the loudest thing on every screen.
             combined && "text-foreground",
