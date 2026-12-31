@@ -11,8 +11,11 @@ import { QuickAddDialog } from "@/components/QuickAdd";
 import { useAuth } from "@/contexts/AuthContext";
 import { useLocation, useNavigate } from "react-router-dom";
 
+const THEME_KEY = "itshoppe.theme";
+
 function HeaderBar() {
-  const [darkMode, setDarkMode] = useState(false);
+  // Remembered on this device; index.html applies it before the first paint.
+  const [darkMode, setDarkMode] = useState(() => document.documentElement.classList.contains("dark"));
   const { toggleSidebar } = useSidebar();
   const { hidden, toggle: togglePrivacy } = usePrivacy();
   const { role } = useAuth();
@@ -32,6 +35,7 @@ function HeaderBar() {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
+    try { localStorage.setItem(THEME_KEY, darkMode ? "dark" : "light"); } catch { /* private mode: this visit only */ }
   }, [darkMode]);
 
   return (
