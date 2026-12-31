@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Dark mode as last chosen, set before anything draws so the page never flashes light. -->
+    <script>try { if (localStorage.getItem("itshoppe.theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {}</script>
     <!-- TODO: Set the document title to the name of your application -->
     <title>ITSHOPPE</title>
     <meta name="description" content="Inventory Management System">

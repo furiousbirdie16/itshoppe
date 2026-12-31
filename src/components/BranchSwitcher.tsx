@@ -27,16 +27,17 @@ export function BranchSwitcher() {
       >
         <SelectTrigger
           className={cn(
-            // Narrower on a phone; the name is cut short rather than the bar overflowing.
-            "h-8 w-auto min-w-0 max-w-[132px] gap-1.5 text-xs sm:min-w-[140px] sm:max-w-none [&>span]:truncate",
+            // Just the branch code (MNL, GES, ALL): the full names are in the list.
+            "h-8 w-auto min-w-0 gap-1.5 px-2 text-xs font-medium",
             // Combined mode is flagged by the amber icon alone: a filled amber
             // pill was the loudest thing on every screen.
             combined && "text-foreground",
           )}
           aria-label="Branch"
+          title={combined ? "All branches (combined)" : active ? `${active.branch_name} (${active.branch_code})` : undefined}
         >
           {combined ? <Layers className="h-3.5 w-3.5 text-warning" /> : <Building2 className="h-3.5 w-3.5 text-muted-foreground" />}
-          <SelectValue />
+          <SelectValue>{combined || !active ? "ALL" : active.branch_code.toUpperCase()}</SelectValue>
         </SelectTrigger>
         <SelectContent align="end">
           {canPickAll && <SelectItem value={ALL} className="text-xs">All branches (combined)</SelectItem>}
